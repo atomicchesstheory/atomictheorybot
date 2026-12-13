@@ -76,13 +76,8 @@ const COMMANDS = {
   },
 
   async leaderboard(i, env) {
-    const c = opts(i.data.options).currency || "protons";
-    const { results } = await env.DB.prepare(`SELECT b.acct, b.display, b.${c} AS v, l.discord_id FROM balances b LEFT JOIN links l ON l.lichess = b.acct
-      WHERE b.${c} > 0 AND b.acct NOT LIKE 'd:%' ORDER BY b.${c} DESC, b.acct LIMIT 15`).all();
-    const medal = ["🥇", "🥈", "🥉"];
-    const lines = results.map((r, k) => `${medal[k] || `\`${String(k + 1).padStart(2)}.\``} **${esc(r.display || r.acct)}**${r.discord_id ? ` <@${r.discord_id}>` : ""} — ${fmt(r.v, c)}`);
-    return reply({ embeds: [{ title: `${NAME[c]} leaderboard`, url: `${env.SITE_URL}/play-online.html#top=${c}`, color: c === "protons" ? 0xf0b232 : 0x5865f2,
-      description: lines.join("\n") || `Nobody has any ${NAME[c]} yet.` }] });
+    const o = opts(i.data.options);
+    return reply(await leaderboardMessage(env, o.currency || "protons", o.page || 1));
   },
 
   async daily(i, env) {
@@ -286,9 +281,34 @@ async function adjust(i, env, sign) {
   return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} ${label}${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
 }
 
+// One page of the leaderboard, with ◀ ▶ buttons anyone can press.
+const PER_PAGE = 15;
+async function leaderboardMessage(env, c, page) {
+  if (c !== "protons" && c !== "electrons") c = "protons";
+  const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM balances WHERE ${c} > 0 AND acct NOT LIKE 'd:%'`).first();
+  const pages = Math.max(1, Math.ceil(n / PER_PAGE));
+  page = Math.min(Math.max(1, Math.floor(page) || 1), pages);
+  const { results } = await env.DB.prepare(`SELECT b.acct, b.display, b.${c} AS v, l.discord_id FROM balances b LEFT JOIN links l ON l.lichess = b.acct
+    WHERE b.${c} > 0 AND b.acct NOT LIKE 'd:%' ORDER BY b.${c} DESC, b.acct LIMIT ? OFFSET ?`).bind(PER_PAGE, (page - 1) * PER_PAGE).all();
+  const medal = ["🥇", "🥈", "🥉"];
+  const lines = results.map((r, k) => { const rank = (page - 1) * PER_PAGE + k + 1;
+    return `${medal[rank - 1] || `\`${String(rank).padStart(2)}.\``} **${esc(r.display || r.acct)}**${r.discord_id ? ` <@${r.discord_id}>` : ""} — ${fmt(r.v, c)}`; });
+  return {
+    embeds: [{ title: `${NAME[c]} leaderboard`, url: `${env.SITE_URL}/currencies.html#${c}`, color: c === "protons" ? 0xf0b232 : 0x5865f2,
+      description: lines.join("\n") || `Nobody has any ${NAME[c]} yet.`,
+      footer: { text: `Page ${page} of ${pages} · ${n} player${n === 1 ? "" : "s"}` } }],
+    components: pages > 1 ? [{ type: 1, components: [
+      { type: 2, style: 2, label: "◀", custom_id: `lb:${c}:${page - 1}`, disabled: page <= 1 },
+      { type: 2, style: 2, label: `${page} / ${pages}`, custom_id: `lbx:${c}`, disabled: true },
+      { type: 2, style: 2, label: "▶", custom_id: `lb:${c}:${page + 1}`, disabled: page >= pages },
+    ] }] : [],
+  };
+}
+
 async function button(i, env) {
   const [action, ...rest] = i.data.custom_id.split(":");
   const id = rest.join(":");
+  if (action === "lb") return { type: RESPONSE.UPDATE, data: await leaderboardMessage(env, rest[0], Number(rest[1])) }; // anyone can page
   if (!isAdmin(i)) return reply("Only server admins can approve payouts.", true);
   if (action === "payall" || action === "rejall") {
     const s = await getSettings(env);

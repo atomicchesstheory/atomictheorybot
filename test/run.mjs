@@ -195,6 +195,10 @@ try {
   r = await cmd("give", [o("lichess", "Basilegg"), o("currency", "electrons"), o("amount", 9, 4)]);
   r = await cmd("balance", [o("lichess", "atcly")]);
   check("alt earnings go to the main after /alt", text(r).includes("**9** e⁻"), text(r));
+
+  // leaderboard pages
+  r = await cmd("leaderboard", [o("currency", "protons"), o("page", 2, 4)]);
+  check("/leaderboard page 2", /Page 2 of \d+/.test(JSON.stringify(r)) && /`16\.`/.test(text(r)), JSON.stringify(r).slice(0, 300));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

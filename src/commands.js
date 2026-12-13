@@ -15,7 +15,7 @@ export const COMMANDS = [
   { name: "balance", description: "Show your Protons and Electrons (or another member's)", ...GUILD_ONLY,
     options: [user("A Discord member", false), lichess("Or any Lichess username")] },
   { name: "leaderboard", description: "Top Proton or Electron balances", ...GUILD_ONLY,
-    options: [currency(false)] },
+    options: [currency(false), { type: 4, name: "page", description: "Which page (15 players each)", required: false, min_value: 1 }] },
   { name: "daily", description: "Claim your daily Electrons", ...GUILD_ONLY },
 
   { name: "link", description: "Link a member to their Lichess account (shows their coins in Discord)", default_member_permissions: ADMIN, ...GUILD_ONLY,
