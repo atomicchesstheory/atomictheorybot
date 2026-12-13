@@ -9,16 +9,21 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 
 ## What it does
 
-- **Every 10 minutes** it checks for finished tournaments in two places:
-  - [Atomic Theory team](https://lichess.org/team/atomic-theory) tournaments on Lichess (arenas and swiss).
-  - Tournaments on atomicchesstheory.com.
-- **Approve mode** (the default) posts a payout preview in the results channel with **Approve & pay** and **Reject** buttons.
-- **Auto mode** pays as soon as a tournament ends.
-- **Unlinked players:** prizes for players who aren't linked yet are held. They're paid automatically when you `/link` them.
-- **Hourly Electrons for games:** every linked member gets Electrons for new games, counting Lichess atomic games and all rated games on the site. This is capped per day.
-- **Payout safety:**
-  - Each tournament can only ever be paid once.
-  - Tournaments that ended before the bot was set up are ignored. `/payout <link>` still pays one of those by hand.
+- **Protons from TC prizes.** Every 10 minutes it checks for finished tournaments:
+  - [Atomic Theory team](https://lichess.org/team/atomic-theory) tournaments on Lichess.
+  - Arena and swiss tournaments on atomicchesstheory.com.
+- **Prize amounts come from the description.** It reads lines like `1st: 15 TC` and pays them as Protons, 1 TC = 1 p⁺.
+  - "doubled" or "tripled" in the description is applied.
+  - Tournaments without TC prizes are ignored.
+  - Lichess's API doesn't return swiss descriptions, so Lichess swiss events use the standard 15/12/10/8/6/5/4/3/2/1 table.
+- **Approve mode** (the default) posts a preview with **Approve & pay** and **Reject** buttons. **Auto mode** pays as soon as a tournament ends.
+- **Unlinked players:** their prizes are held, and paid automatically when you `/link` them.
+- **`/backfill`** converts every *past* TC tournament into Protons. It gathers them over a few runs, posts one summary, and pays them all when you press **Approve all**.
+- **Electrons:**
+  - `/daily` gives 5.
+  - Games on atomicchesstheory.com give 3 for a win, 2 for a draw and 1 for a loss, up to 15 a day. Lichess games don't count.
+- **Site swiss standings:** ties are ranked by performance rating, the same way the site ranks them.
+- **Public leaderboard:** `GET /leaderboard` returns JSON (linked players only) that powers the Protons and Electrons tabs on atomicchesstheory.com/play-online#top=protons.
 
 ## Commands
 
@@ -31,19 +36,21 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 - `/link @user lichessName` and `/unlink @user`
 - `/links` lists every linked account and shows held prizes.
 - `/give` and `/take` adjust a balance by hand: `@user currency amount [reason]`.
-- `/payout <tournament link>` previews and pays any finished tournament, from Lichess or the site.
+- `/payout <tournament link>` previews and pays one tournament by hand.
+- `/backfill`
 - `/config` settings:
   - `show`
   - `channel #results`
-  - `prizes 100,60,40,15x7 [participation]`
   - `mode approve|auto`
-  - `electrons [daily] [streak_bonus] [per_game] [game_cap]`
-  - `sources [lichess] [site] [min_players]`
+  - `prizes` sets the fallback table.
+  - `electrons [daily] [streak_bonus] [win] [draw] [loss] [game_cap]`
+  - `sources [lichess] [site] [only_tc] [min_players]`
 
-Default prizes:
-- 1st 100, 2nd 60, 3rd 40, 4th–10th 15.
-- Everyone else who played a game: 5.
-- Tournaments with fewer than 4 players are skipped.
+## Live
+
+- Worker: https://atomictheorybot.atomicchesstheory.workers.dev, on Cloudflare account atomicchesstheory.
+- D1 database: `atomictheorybot`.
+- Server lock: Atomic Theory (`GUILD_ID`).
 
 ## Setup
 
