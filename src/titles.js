@@ -124,16 +124,17 @@ export async function syncTitles(env) {
         } else log.push(`error ${id}: ${e.message.slice(0, 120)}`);
       }
     }
-    // keep the league roles stacked Diamond (top) … Wooden, just above the lowest roles
-    if (newLeague) {
-      try {
-        const fresh = await api(env, "GET", `/guilds/${g}/roles`);
-        const lr = LEAGUES.map((L) => fresh.find((r) => r.name === L)).filter(Boolean);
-        const base = Math.min(...lr.map((r) => r.position));
-        await api(env, "PATCH", `/guilds/${g}/roles`, lr.map((r, i) => ({ id: r.id, position: base + i })));
-        changes += 2;
-      } catch (e) { log.push("order: " + e.message.slice(0, 100)); }
-    }
+    // keep the league roles stacked Diamond (top) … Wood: checked every run, fixed when out of order
+    try {
+      const fresh = newLeague ? await api(env, "GET", `/guilds/${g}/roles`) : roles;
+      const lr = LEAGUES.map((L) => fresh.find((r) => r.name === L)).filter(Boolean);
+      const sorted = lr.every((r, i) => i === 0 || r.position > lr[i - 1].position);
+      if (lr.length > 1 && !sorted) {
+        const slots = lr.map((r) => r.position).sort((x, y) => x - y); // reuse their current slots, in league order
+        await api(env, "PATCH", `/guilds/${g}/roles`, lr.map((r, i) => ({ id: r.id, position: slots[i] })));
+        changes += 2; log.push("reordered leagues");
+      }
+    } catch (e) { log.push("order: " + e.message.slice(0, 100)); }
   }
   return `titles: ${changes} change(s) ${log.join(" ")}`.trim();
 }

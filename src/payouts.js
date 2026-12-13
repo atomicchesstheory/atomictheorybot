@@ -52,12 +52,16 @@ const STATUS = {
 
 // ---- yearly Proton cap ----------------------------------------------------------------
 // At most `proton_cap` Protons may be printed per calendar year. Counted: tournament payouts
-// (by the year the tournament ended, or payouts.cap_year when set), AOC prizes and /give.
-// Not counted: starting-balance top-ups from the old TC (already printed in the old system).
+// (by the year the tournament ended, or payouts.cap_year when set), AOC prizes, /give, and
+// starting-balance top-ups from the old TC: the ones applied before FLOOR_CUTOFF count in 2026;
+// links after that count toward 2027 at the earliest (or the year they happen, if later).
+const FLOOR_CUTOFF = 1797139052000;
 export async function printedInYear(env, year) {
   const row = await env.DB.prepare(`SELECT COALESCE(SUM(l.amount), 0) AS n FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
-    WHERE l.currency = 'protons' AND l.amount > 0 AND (l.ref IS NULL OR l.ref NOT LIKE 'floor:%')
-      AND COALESCE(p.cap_year, CAST(strftime('%Y', COALESCE(p.finished_at, l.at) / 1000, 'unixepoch') AS INTEGER)) = ?`).bind(year).first();
+    WHERE l.currency = 'protons' AND l.amount > 0
+      AND (CASE WHEN l.ref LIKE 'floor:%' THEN (CASE WHEN l.at < ${FLOOR_CUTOFF} THEN 2026
+             ELSE MAX(2027, CAST(strftime('%Y', l.at / 1000, 'unixepoch') AS INTEGER)) END)
+           ELSE COALESCE(p.cap_year, CAST(strftime('%Y', COALESCE(p.finished_at, l.at) / 1000, 'unixepoch') AS INTEGER)) END) = ?`).bind(year).first();
   return row.n;
 }
 export const yearOf = (row) => row.cap_year || new Date(row.finished_at || row.created_at || Date.now()).getUTCFullYear();
