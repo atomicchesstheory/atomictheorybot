@@ -72,7 +72,8 @@ export const COMMANDS = [
           { type: 5, name: "lichess", description: "Lichess team tournaments", required: false },
           { type: 5, name: "site", description: "atomicchesstheory.com tournaments", required: false },
           { type: 5, name: "only_tc", description: "Only pay tournaments that list TC prizes (default on)", required: false },
-          { type: 4, name: "min_players", description: "Ignore tournaments with fewer players", required: false, min_value: 1 }] },
+          { type: 4, name: "min_players", description: "Ignore tournaments with fewer players", required: false, min_value: 1 },
+          { type: 4, name: "proton_cap", description: "Most Protons printed per year (0 = no limit)", required: false, min_value: 0 }] },
     ] },
 ];
 

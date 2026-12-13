@@ -184,12 +184,12 @@ export async function lichessUser(name) {
 }
 
 // ---- TC prizes in descriptions ----------------------------------------------------------
-// Reads lines like "1st: 15 TC", "4th-10th: 2 TC" (TC = Tournament Coins). "doubled" /
+// Reads lines like "1st: 15 P", "4th-10th: 2 P" (P = Protons; the old "TC" wording still works). "doubled" /
 // "tripled" anywhere in the text multiplies them. Returns [1st, 2nd, ...] or null.
 export function parseTC(text) {
   if (!text) return null;
   const prizes = [];
-  const re = /(\d+)\s*(?:st|nd|rd|th)?(?:\s*(?:-|–|to)\s*(\d+)\s*(?:st|nd|rd|th)?)?\s*(?:place)?\s*[:=\-–]\s*(\d+)\s*(?:TC|tournament coins?)\b/gi;
+  const re = /(\d+)\s*(?:st|nd|rd|th)?(?:\s*(?:-|–|to)\s*(\d+)\s*(?:st|nd|rd|th)?)?\s*(?:place)?\s*[:=\-–]\s*(\d+)\s*(?:TC|tournament coins?|P|p⁺|protons?)(?![\w])/gi;
   let m;
   while ((m = re.exec(text))) {
     const from = Number(m[1]), to = Number(m[2] || m[1]), amt = Number(m[3]);

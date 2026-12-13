@@ -218,7 +218,10 @@ const COMMANDS = {
       const map = { lichess: "src_lichess", site: "src_site", only_tc: "only_tc", summary_channel: "electron_channel" };
       for (const [k, v] of Object.entries(o)) await setSetting(env, map[k] || k, typeof v === "boolean" ? (v ? "1" : "0") : v);
     }
-    return reply(settingsText(await getSettings(env)), true);
+    const s2 = await getSettings(env), y = new Date().getUTCFullYear();
+    const { printedInYear } = await import("./payouts.js");
+    const [a, b] = await Promise.all([printedInYear(env, y), printedInYear(env, y + 1)]);
+    return reply(settingsText(s2) + `\nPrinted: ${y} **${a.toLocaleString("en-US")}** · ${y + 1} **${b.toLocaleString("en-US")}** Protons`, true);
   },
 };
 
@@ -243,6 +246,7 @@ function settingsText(s) {
     `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day · ${Number(s.chat_per) ? `1 per ${s.chat_per} Discord messages${Number(s.chat_cap) ? ` (up to ${s.chat_cap}/day)` : ""}` : "chat: off"}`,
     `Tournaments: ${s.only_tc === "1" ? `only ones with TC prizes in the description (1 TC = 1 ${SYM.protons})` : "all (TC prizes when listed, otherwise the default table)"}`,
     `Titles: ${s.titles_on === "1" ? "on" : "off"} · Protons ${parseLadder(s.titles_protons).map((t) => `${t.at} ${t.name}`).join(", ")} · Electrons ${parseLadder(s.titles_electrons).map((t) => `${t.at} ${t.name}`).join(", ")}`,
+    `Yearly Proton limit: ${Number(s.proton_cap) ? Number(s.proton_cap).toLocaleString("en-US") : "none"}`,
     s.installed_at ? `Tracking tournaments that ended after <t:${Math.floor(Number(s.installed_at) / 1000)}:f>` : "",
   ].filter(Boolean).join("\n");
 }

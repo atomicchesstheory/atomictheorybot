@@ -44,7 +44,9 @@ async function wanted(env, s) {
 
 // The overall league role ("Silver") = the best tier across both ladders. These six roles
 // are hoisted (shown separately) and ordered Diamond > … > Wooden so the member list sorts by league.
-export const LEAGUES = ["Wooden", "Bronze", "Silver", "Gold", "Platinum", "Diamond"];
+export const LEAGUES = ["Wood", "Bronze", "Silver", "Gold", "Platinum", "Diamond"];
+// old role names -> new ones (renamed in place in Discord so members keep their roles)
+const RENAMES = { "Wooden": "Wood", "Wooden Proton": "Wood Proton", "Wooden Electron": "Wood Electron" };
 export function leagueOf(titles) {
   let best = -1;
   for (const t of titles) LEAGUES.forEach((L, i) => { if (t.toLowerCase().includes(L.toLowerCase()) && i > best) best = i; });
@@ -73,6 +75,15 @@ export async function syncTitles(env) {
     // find or create the title roles in this server
     let roles;
     try { roles = await api(env, "GET", `/guilds/${g}/roles`); } catch (e) { log.push(`${g}: ${e.message.slice(0, 80)}`); continue; }
+    for (const r of roles) {
+      const to = RENAMES[r.name];
+      if (to && !roles.some((x) => x.name === to)) {
+        await api(env, "PATCH", `/guilds/${g}/roles/${r.id}`, { name: to }); changes++;
+        await env.DB.prepare("UPDATE titles SET role_name = ? WHERE guild = ? AND role_name = ?").bind(to, g, r.name).run();
+        for (const x of given) if (x.guild === g && x.role_name === r.name) x.role_name = to;
+        r.name = to;
+      }
+    }
     const idOf = {};
     for (const r of roles) if (allNames.has(r.name)) idOf[r.name] = r.id;
     let newLeague = false;

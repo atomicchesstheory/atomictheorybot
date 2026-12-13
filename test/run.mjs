@@ -171,7 +171,7 @@ try {
   // titles + breakdown
   const lb2 = await fetch(`${BASE}/leaderboard`).then((x) => x.json());
   const jk = lb2.protons.find((x) => x.name === "JakeStateFarm");
-  check("leaderboard shows titles", jk && jk.title === (jk.amount >= 100 ? "Silver Proton" : jk.amount >= 50 ? "Bronze Proton" : "Wooden Proton"), JSON.stringify(jk));
+  check("leaderboard shows titles", jk && jk.title === (jk.amount >= 100 ? "Silver Proton" : jk.amount >= 50 ? "Bronze Proton" : "Wood Proton"), JSON.stringify(jk));
   const hist = await fetch(`${BASE}/history?name=maxwellssilvrhaMMer`).then((x) => x.json());
   check("history lists Proton wins with links", hist.protons.some((x) => /3rd in Hyper Championship/.test(x.reason) && /lichess.org\/tournament\/JnxehJVX/.test(x.url)), JSON.stringify(hist).slice(0, 300));
   r = await cmd("config", [{ type: 1, name: "titles", options: [o("protons", "5:Tiny,20:Big")] }]);
@@ -199,6 +199,9 @@ try {
   // leaderboard pages
   r = await cmd("leaderboard", [o("currency", "protons"), o("page", 2, 4)]);
   check("/leaderboard page 2", /Page 2 of \d+/.test(JSON.stringify(r)) && /`16\.`/.test(text(r)), JSON.stringify(r).slice(0, 300));
+
+  // "P" prize wording
+  check("parseTC reads P prizes", JSON.stringify((await import("../src/tournaments.js")).parseTC("1st: 20 P\n2nd: 10 P\n3rd-4th: 5 Protons")) === "[20,10,5,5]", "");
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

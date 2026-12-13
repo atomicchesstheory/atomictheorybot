@@ -50,7 +50,19 @@ const STATUS = {
   skipped: { color: 0x80848e, text: "Skipped" },
 };
 
-export function payoutMessage(row) {
+// ---- yearly Proton cap ----------------------------------------------------------------
+// At most `proton_cap` Protons may be printed per calendar year. Counted: tournament payouts
+// (by the year the tournament ended, or payouts.cap_year when set), AOC prizes and /give.
+// Not counted: starting-balance top-ups from the old TC (already printed in the old system).
+export async function printedInYear(env, year) {
+  const row = await env.DB.prepare(`SELECT COALESCE(SUM(l.amount), 0) AS n FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
+    WHERE l.currency = 'protons' AND l.amount > 0 AND (l.ref IS NULL OR l.ref NOT LIKE 'floor:%')
+      AND COALESCE(p.cap_year, CAST(strftime('%Y', COALESCE(p.finished_at, l.at) / 1000, 'unixepoch') AS INTEGER)) = ?`).bind(year).first();
+  return row.n;
+}
+export const yearOf = (row) => row.cap_year || new Date(row.finished_at || row.created_at || Date.now()).getUTCFullYear();
+
+export function payoutMessage(row, extraNotes = []) {
   const lines = typeof row.lines === "string" ? JSON.parse(row.lines) : row.lines;
   const top = lines.slice(0, 20).map((l) =>
     `${MEDAL[l.rank - 1] || `\`${String(l.rank).padStart(2)}.\``} **${esc(l.name)}**${l.discord_id ? ` <@${l.discord_id}>` : ""} — +${l.amount} ${SYM.protons}`);
@@ -60,6 +72,7 @@ export function payoutMessage(row) {
   const st = STATUS[row.status] || STATUS.skipped;
   const notes = [];
   if (row.basis) notes.push(`Prizes: ${row.basis}.`);
+  notes.push(...extraNotes);
   if (!lines.length) notes.push("Nobody who played is in the prize places, so there's nothing to pay.");
   const by = row.decided_by === "auto" ? " automatically" : row.decided_by && row.status !== "pending" ? ` · by ${row.decided_by.split("|")[1] || "an admin"}` : "";
   return {
@@ -230,8 +243,16 @@ export async function scan(env, { forceGames = false } = {}) {
         let row = await createPayout(env, s, t);
         log.push(`${row.status}: ${row.name}`);
         if (row.status !== "pending") continue;
-        if (s.mode === "auto" && JSON.parse(row.lines).length) row = (await executePayout(env, row.id, "auto")) || row;
-        if (s.channel) await api(env, "POST", `/channels/${s.channel}/messages`, payoutMessage(row));
+        // yearly cap: a payout that would take the year past the limit waits for an admin
+        const cap = Number(s.proton_cap) || 0, year = yearOf(row);
+        const total = JSON.parse(row.lines).reduce((a, l) => a + l.amount, 0);
+        const before = cap ? await printedInYear(env, year) : 0;
+        const over = cap && before + total > cap;
+        const notes = cap ? [over
+          ? `⚠️ Held: paying this would print ${(before + total).toLocaleString("en-US")} Protons in ${year}, over the ${cap.toLocaleString("en-US")} yearly limit (${before.toLocaleString("en-US")} printed so far). An admin can still approve it.`
+          : `${year}: ${(before + total).toLocaleString("en-US")} / ${cap.toLocaleString("en-US")} Protons printed after this payout.`] : [];
+        if (s.mode === "auto" && !over && JSON.parse(row.lines).length) row = (await executePayout(env, row.id, "auto")) || row;
+        if (s.channel) await api(env, "POST", `/channels/${s.channel}/messages`, payoutMessage(row, notes));
       } catch (e) { log.push(`error on ${ref.key}: ${e.message}`); }
     }
   }
@@ -304,7 +325,10 @@ export async function leaderboardData(env) {
   const lad = laddersOf(s);
   for (const r of p.results) r.title = titleFor(lad.protons, r.amount);
   for (const r of e.results) r.title = titleFor(lad.electrons, r.amount);
-  return { protons: p.results, electrons: e.results, titles: lad, updated: Date.now() };
+  const year = new Date().getUTCFullYear(), next = year + 1;
+  const [py, pn] = await Promise.all([printedInYear(env, year), printedInYear(env, next)]);
+  const printed = { cap: Number(s.proton_cap) || 0, years: { [year]: py, [next]: pn } };
+  return { protons: p.results, electrons: e.results, titles: lad, printed, updated: Date.now() };
 }
 
 // Public breakdown of one Lichess account: every Proton entry (with the tournament link)

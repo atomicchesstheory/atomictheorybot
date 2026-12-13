@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS payouts (
   decided_by  TEXT,
   decided_at  INTEGER,
   basis       TEXT,                  -- where the prize amounts came from
-  batch       TEXT                   -- 'backfill' for past tournaments imported by /backfill
+  batch       TEXT,                  -- 'backfill' for past tournaments imported by /backfill
+  cap_year    INTEGER                -- year this payout counts toward for the yearly Proton cap (default: year it ended)
 );
 
 CREATE TABLE IF NOT EXISTS daily (
