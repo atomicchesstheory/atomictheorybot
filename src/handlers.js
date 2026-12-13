@@ -140,9 +140,7 @@ const COMMANDS = {
     const { results } = await env.DB.prepare(`SELECT l.discord_id, l.display, COALESCE(l.discord_name, f.name) AS dname FROM links l
       LEFT JOIN floors f ON f.discord_id = l.discord_id ORDER BY l.display COLLATE NOCASE`).all();
     const lines = results.map((r) => `${esc(r.dname || "member " + r.discord_id)} → **${esc(r.display)}**`);
-    const { results: wait } = await env.DB.prepare("SELECT discord_id, name, protons, electrons FROM floors WHERE applied_at IS NULL ORDER BY protons DESC, electrons DESC").all();
-    let text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
-    if (wait.length) text += `\n\n**Not linked yet: old TC/SC waiting (${wait.length})**\n` + wait.map((w) => `${esc(w.name || "member " + w.discord_id)} · ${w.protons} TC / ${w.electrons} SC`).join("\n");
+    const text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
     return reply(text.slice(0, 1990), true);
   },
 
