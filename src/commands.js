@@ -9,26 +9,29 @@ const currency = (required) => ({
   choices: [{ name: "Protons (p⁺)", value: "protons" }, { name: "Electrons (e⁻)", value: "electrons" }],
 });
 const user = (description, required = true) => ({ type: 6, name: "user", description, required });
+const lichess = (description) => ({ type: 3, name: "lichess", description, required: false });
 
 export const COMMANDS = [
   { name: "balance", description: "Show your Protons and Electrons (or another member's)", ...GUILD_ONLY,
-    options: [user("Whose balance to show", false)] },
+    options: [user("A Discord member", false), lichess("Or any Lichess username")] },
   { name: "leaderboard", description: "Top Proton or Electron balances", ...GUILD_ONLY,
     options: [currency(false)] },
   { name: "daily", description: "Claim your daily Electrons", ...GUILD_ONLY },
 
-  { name: "link", description: "Link a member to their Lichess account", default_member_permissions: ADMIN, ...GUILD_ONLY,
+  { name: "link", description: "Link a member to their Lichess account (shows their coins in Discord)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [user("The Discord member"), { type: 3, name: "lichess", description: "Their Lichess username", required: true }] },
   { name: "unlink", description: "Remove a member's Lichess link", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [user("The Discord member")] },
   { name: "links", description: "List every linked account", default_member_permissions: ADMIN, ...GUILD_ONLY },
-  { name: "give", description: "Give a member Protons or Electrons", default_member_permissions: ADMIN, ...GUILD_ONLY,
-    options: [user("Who gets them"), currency(true),
+  { name: "give", description: "Give Protons or Electrons to a member or Lichess account", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [currency(true),
       { type: 4, name: "amount", description: "How many", required: true, min_value: 1, max_value: 1000000 },
+      user("A Discord member", false), lichess("Or a Lichess username"),
       { type: 3, name: "reason", description: "Shown in the log", required: false }] },
-  { name: "take", description: "Take Protons or Electrons from a member", default_member_permissions: ADMIN, ...GUILD_ONLY,
-    options: [user("From whom"), currency(true),
+  { name: "take", description: "Take Protons or Electrons from a member or Lichess account", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [currency(true),
       { type: 4, name: "amount", description: "How many", required: true, min_value: 1, max_value: 1000000 },
+      user("A Discord member", false), lichess("Or a Lichess username"),
       { type: 3, name: "reason", description: "Shown in the log", required: false }] },
   { name: "payout", description: "Preview the payout for a tournament (Lichess or atomicchesstheory.com link)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [{ type: 3, name: "link", description: "Tournament link", required: true }] },
@@ -51,7 +54,9 @@ export const COMMANDS = [
           { type: 4, name: "win", description: "Electrons for a win on atomicchesstheory.com", required: false, min_value: 0 },
           { type: 4, name: "draw", description: "Electrons for a draw", required: false, min_value: 0 },
           { type: 4, name: "loss", description: "Electrons for a loss", required: false, min_value: 0 },
-          { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 }] },
+          { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 },
+          { type: 4, name: "chat_per", description: "Discord messages per Electron (0 = off)", required: false, min_value: 0 },
+          { type: 4, name: "chat_cap", description: "Most chat Electrons per day (0 = no limit)", required: false, min_value: 0 }] },
       { type: 1, name: "sources", description: "Which tournaments are tracked",
         options: [
           { type: 5, name: "lichess", description: "Lichess team tournaments", required: false },

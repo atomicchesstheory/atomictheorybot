@@ -1,5 +1,6 @@
 // Tournament payouts (Protons, from the TC prizes in each description) and Electrons for
-// games played on atomicchesstheory.com.
+// games played on atomicchesstheory.com. Coins go to the player's Lichess account, linked
+// in Discord or not; links only decide who gets @-mentioned / shown in Discord.
 //
 // Free-plan budget per run: ~50 outgoing requests and ~50 database queries, so work is
 // done a few tournaments at a time and anything left continues on the next run.
@@ -27,12 +28,16 @@ export function prizesFor(t, s) {
 export async function buildLines(env, t, prizes, s) {
   const part = Number(s.participation) || 0;
   const played = t.players.filter((p) => p.played);
-  const links = await linksByLichess(env, played.map((p) => p.name));
-  const lines = played.map((p, i) => {
-    const l = links[p.name.toLowerCase()];
-    return { rank: i + 1, name: l ? l.display : p.name, lichess: p.name.toLowerCase(), discord_id: l ? l.discord_id : null, amount: i < prizes.length ? prizes[i] : part };
-  }).filter((l) => l.amount > 0);
+  const lines = played.map((p, i) => ({ rank: i + 1, name: p.name, lichess: p.name.toLowerCase(), amount: i < prizes.length ? prizes[i] : part }))
+    .filter((l) => l.amount > 0);
+  await attachMentions(env, lines);
   return { lines, players: played.length };
+}
+
+// Add the linked Discord member (for display only) to each line.
+async function attachMentions(env, lines) {
+  const links = await linksByLichess(env, lines.map((l) => l.lichess));
+  for (const l of lines) l.discord_id = links[l.lichess] ? links[l.lichess].discord_id : null;
 }
 
 const STATUS = {
@@ -46,16 +51,14 @@ const STATUS = {
 export function payoutMessage(row) {
   const lines = typeof row.lines === "string" ? JSON.parse(row.lines) : row.lines;
   const top = lines.slice(0, 20).map((l) =>
-    `${MEDAL[l.rank - 1] || `\`${String(l.rank).padStart(2)}.\``} **${esc(l.name)}** ${l.discord_id ? `<@${l.discord_id}>` : "· *not linked*"} — +${l.amount} p⁺`);
+    `${MEDAL[l.rank - 1] || `\`${String(l.rank).padStart(2)}.\``} **${esc(l.name)}**${l.discord_id ? ` <@${l.discord_id}>` : ""} — +${l.amount} p⁺`);
   const rest = lines.slice(20);
   if (rest.length) top.push(`…and ${rest.length} more player${rest.length > 1 ? "s" : ""}`);
-  const unlinked = lines.filter((l) => !l.discord_id).length;
   const total = lines.reduce((a, l) => a + l.amount, 0);
   const st = STATUS[row.status] || STATUS.skipped;
   const notes = [];
   if (row.basis) notes.push(`Prizes: ${row.basis}.`);
   if (!lines.length) notes.push("Nobody who played is in the prize places, so there's nothing to pay.");
-  if (unlinked && row.status !== "rejected") notes.push(`${unlinked} player${unlinked > 1 ? "s aren't" : " isn't"} linked yet — their Protons are held and paid out when you /link them.`);
   const by = row.decided_by === "auto" ? " automatically" : row.decided_by && row.status !== "pending" ? ` · by ${row.decided_by.split("|")[1] || "an admin"}` : "";
   return {
     embeds: [{
@@ -97,22 +100,8 @@ export async function executePayout(env, id, by) {
   if (!res.meta.changes) return null; // already paid / rejected
   const row = await getPayout(env, id);
   const lines = JSON.parse(row.lines);
-  const links = await linksByLichess(env, lines.map((l) => l.lichess)); // anyone linked since the preview gets paid now
-  const credits = [], held = [];
-  for (const l of lines) {
-    const link = links[l.lichess];
-    l.discord_id = link ? link.discord_id : null;
-    if (link) l.name = link.display;
-    const reason = `${ord(l.rank)} in ${row.name}`;
-    if (l.discord_id) credits.push({ discordId: l.discord_id, currency: "protons", amount: l.amount, reason, ref: id });
-    else held.push(l);
-  }
-  const stmts = creditMany(env, credits);
-  for (let i = 0; i < held.length; i += 16) {
-    const chunk = held.slice(i, i + 16);
-    stmts.push(env.DB.prepare(`INSERT INTO unclaimed (lichess, currency, amount, reason, ref, at) VALUES ${chunk.map(() => "(?, 'protons', ?, ?, ?, ?)").join(", ")}`)
-      .bind(...chunk.flatMap((l) => [l.lichess, l.amount, `${ord(l.rank)} in ${row.name}`, id, Date.now()])));
-  }
+  await attachMentions(env, lines); // show anyone linked since the preview
+  const stmts = creditMany(env, lines.map((l) => ({ acct: l.lichess, display: l.name, currency: "protons", amount: l.amount, reason: `${ord(l.rank)} in ${row.name}`, ref: id })));
   stmts.push(env.DB.prepare("UPDATE payouts SET lines = ? WHERE id = ?").bind(JSON.stringify(lines), id));
   await env.DB.batch(stmts);
   return { ...row, lines: JSON.stringify(lines) };
@@ -122,18 +111,6 @@ export async function rejectPayout(env, id, by) {
   const res = await env.DB.prepare("UPDATE payouts SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
     .bind(by, Date.now(), id).run();
   return res.meta.changes ? getPayout(env, id) : null;
-}
-
-// Pay out anything that was held for this Lichess name. Returns the totals.
-export async function claimHeld(env, lichess, discordId) {
-  const { results } = await env.DB.prepare("SELECT * FROM unclaimed WHERE lichess = ?").bind(lichess).all();
-  if (!results.length) return { protons: 0, electrons: 0 };
-  const stmts = creditMany(env, results.map((u) => ({ discordId, currency: u.currency, amount: u.amount, reason: u.reason, ref: u.ref })));
-  stmts.push(env.DB.prepare("DELETE FROM unclaimed WHERE lichess = ?").bind(lichess));
-  await env.DB.batch(stmts);
-  const sum = { protons: 0, electrons: 0 };
-  for (const u of results) sum[u.currency] += u.amount;
-  return sum;
 }
 
 // ---- backfill: every past tournament with TC prizes, approved in one go ------------------
@@ -152,7 +129,7 @@ export async function backfillSummary(env) {
     list.join("\n").slice(0, 3300),
     "",
     `**${pend.length} tournaments · ${total.toLocaleString("en-US")} p⁺ to ${people.size} players.**${skipped ? ` ${skipped} other tournaments had no TC prizes and are left out.` : ""}`,
-    "-# Players who aren't linked yet keep their Protons waiting until you /link them. You can check any single one with /payout first.",
+    "-# Protons go to each player's Lichess account, linked in Discord or not. You can check any single tournament with /payout first.",
   ].join("\n");
   return {
     embeds: [{ title: "⚛ Past tournaments → Protons", color: state === "paid" ? 0x23a55a : state === "approved" ? 0x5865f2 : 0xf0b232, description: desc,
@@ -284,23 +261,21 @@ export async function awardGames(env, s) {
     await setSetting(env, "games_since", new Date(now).toISOString());
     return "games: none new";
   }
-  const names = [...new Set(games.flatMap((g) => Object.keys(g.players)))];
-  const links = await linksByLichess(env, names);
   const today = utcDay(now);
   const { results: acts } = await env.DB.prepare("SELECT * FROM activity").all();
   const earned = Object.fromEntries(acts.filter((a) => a.day === today).map((a) => [a.lichess, a.earned]));
-  const gain = {}, count = {};
+  const gain = {}, count = {}, display = {};
   for (const g of games) {
     seen[g.id] = now;
-    for (const [name, res] of Object.entries(g.players)) {
-      if (!links[name]) continue;
+    for (const [name, { res, name: shown }] of Object.entries(g.players)) {
+      display[name] = shown;
       const room = cap - (earned[name] || 0) - (gain[name] || 0);
       const add = Math.max(0, Math.min(pts[res], room));
       if (add) { gain[name] = (gain[name] || 0) + add; count[name] = (count[name] || 0) + 1; }
     }
   }
   const who = Object.keys(gain);
-  const stmts = creditMany(env, who.map((n) => ({ discordId: links[n].discord_id, currency: "electrons", amount: gain[n],
+  const stmts = creditMany(env, who.map((n) => ({ acct: n, display: display[n], currency: "electrons", amount: gain[n],
     reason: `${count[n]} game${count[n] > 1 ? "s" : ""} on atomicchesstheory.com`, ref: "games:" + today })));
   for (let i = 0; i < who.length; i += 30) {
     const chunk = who.slice(i, i + 30);
@@ -311,12 +286,12 @@ export async function awardGames(env, s) {
   stmts.push(env.DB.prepare("INSERT INTO settings (key, value) VALUES ('games_seen', ?), ('games_since', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(JSON.stringify(seen), new Date(now).toISOString()));
   await env.DB.batch(stmts);
-  return `games: ${games.length} new game(s), ${who.length} member(s) earned Electrons`;
+  return `games: ${games.length} new game(s), ${who.length} player(s) earned Electrons`;
 }
 
-// Public leaderboard data for the website (linked players only, by Lichess name).
+// Public leaderboard data for the website (every Lichess account with coins).
 export async function leaderboardData(env) {
-  const q = (c) => env.DB.prepare(`SELECT l.display AS name, b.${c} AS amount FROM balances b JOIN links l ON l.discord_id = b.discord_id WHERE b.${c} > 0 ORDER BY b.${c} DESC, l.display LIMIT 100`).all();
+  const q = (c) => env.DB.prepare(`SELECT COALESCE(display, acct) AS name, ${c} AS amount FROM balances WHERE ${c} > 0 AND acct NOT LIKE 'd:%' ORDER BY ${c} DESC, acct LIMIT 100`).all();
   const [p, e] = await Promise.all([q("protons"), q("electrons")]);
   return { protons: p.results, electrons: e.results, updated: Date.now() };
 }

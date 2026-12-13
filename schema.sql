@@ -9,8 +9,11 @@ CREATE TABLE IF NOT EXISTS links (
   linked_at  INTEGER NOT NULL
 );
 
+-- coins per Lichess account (lowercase name); "d:<discordId>" = a Discord member who
+-- isn't linked yet (merged into their Lichess account on /link)
 CREATE TABLE IF NOT EXISTS balances (
-  discord_id TEXT PRIMARY KEY,
+  acct       TEXT PRIMARY KEY,
+  display    TEXT,
   protons    INTEGER NOT NULL DEFAULT 0,
   electrons  INTEGER NOT NULL DEFAULT 0
 );
@@ -18,14 +21,14 @@ CREATE TABLE IF NOT EXISTS balances (
 -- every coin movement, for auditing
 CREATE TABLE IF NOT EXISTS ledger (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  discord_id TEXT NOT NULL,
+  acct       TEXT NOT NULL,
   currency   TEXT NOT NULL,
   amount     INTEGER NOT NULL,
   reason     TEXT,
   ref        TEXT,
   at         INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ledger_user ON ledger (discord_id, at);
+CREATE INDEX IF NOT EXISTS ledger_acct ON ledger (acct, at);
 
 -- one row per tournament the bot has seen; the id makes double payouts impossible
 CREATE TABLE IF NOT EXISTS payouts (
@@ -34,7 +37,7 @@ CREATE TABLE IF NOT EXISTS payouts (
   url         TEXT NOT NULL,
   finished_at INTEGER,
   status      TEXT NOT NULL,         -- pending | paid | rejected | skipped
-  lines       TEXT NOT NULL,         -- JSON [{rank,name,lichess,discord_id,amount}]
+  lines       TEXT NOT NULL,         -- JSON [{rank,name,lichess,amount}]
   players     INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL,
   decided_by  TEXT,
@@ -42,18 +45,6 @@ CREATE TABLE IF NOT EXISTS payouts (
   basis       TEXT,                  -- where the prize amounts came from
   batch       TEXT                   -- 'backfill' for past tournaments imported by /backfill
 );
-
--- prizes won by players who weren't linked yet; paid out when they get linked
-CREATE TABLE IF NOT EXISTS unclaimed (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  lichess   TEXT NOT NULL,
-  currency  TEXT NOT NULL,
-  amount    INTEGER NOT NULL,
-  reason    TEXT,
-  ref       TEXT,
-  at        INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS unclaimed_name ON unclaimed (lichess);
 
 CREATE TABLE IF NOT EXISTS daily (
   discord_id TEXT PRIMARY KEY,
@@ -64,6 +55,14 @@ CREATE TABLE IF NOT EXISTS daily (
 -- Electrons earned from site games today (for the daily cap)
 CREATE TABLE IF NOT EXISTS activity (
   lichess    TEXT PRIMARY KEY,
+  day        TEXT,
+  earned     INTEGER NOT NULL DEFAULT 0
+);
+
+-- chat Electrons: messages counted toward the next Electron, and today's chat total
+CREATE TABLE IF NOT EXISTS chat (
+  discord_id TEXT PRIMARY KEY,
+  pending    INTEGER NOT NULL DEFAULT 0,
   day        TEXT,
   earned     INTEGER NOT NULL DEFAULT 0
 );

@@ -95,7 +95,15 @@ try {
   r = await press("pay:site:ecf3085d-b14d-45d0-91f2-1c35d6ace609");
   check("site payout paid", text(r).includes("Paid"), text(r).slice(0, 200));
   r = await cmd("link", [o("user", "2004", 6), o("lichess", "sircachetes")]);
-  check("linking later pays held prizes", /\+\d+ p⁺/.test(text(r)) && text(r).includes("paid now"), text(r));
+  check("linking shows the coins the Lichess account already earned", text(r).includes("is now linked") && !text(r).includes("**0** p⁺"), text(r));
+  r = await cmd("balance", [o("lichess", "mss365")]);
+  check("unlinked players are paid too (/balance by Lichess name)", text(r).includes("**15** p⁺"), text(r));
+  r = await cmd("daily", [], { user: "3001", perms: NONE });
+  check("/daily works before linking", text(r).includes("+5 e⁻") && text(r).includes("link your Lichess"), text(r));
+  r = await cmd("link", [o("user", "3001", 6), o("lichess", "Henk_DeKleerkast")]);
+  check("linking merges Discord coins into the Lichess account", text(r).includes("Discord coins were added") && text(r).includes("**5** e⁻") && text(r).includes("**8** p⁺"), text(r));
+  r = await cmd("give", [o("lichess", "Henk_DeKleerkast"), o("currency", "protons"), o("amount", 3, 4)]);
+  check("/give to a Lichess name", text(r).includes("Gave 3 p⁺") && text(r).includes("<@3001>") && text(r).includes("**11** p⁺"), text(r));
 
   // site arena -> reject
   r = await cmd("payout", [o("link", "0dadfa7f-3fc7-4c46-9dc5-3a76db89aa98")]);
@@ -123,7 +131,7 @@ try {
 
   // public leaderboard for the website
   const lb = await (await fetch(`${BASE}/leaderboard`)).json();
-  check("/leaderboard JSON for the site", lb.protons.some((x) => x.name === "maxwellssilvrhaMMer") && Array.isArray(lb.electrons), JSON.stringify(lb).slice(0, 300));
+  check("/leaderboard JSON for the site", lb.protons.some((x) => x.name === "maxwellssilvrhaMMer") && lb.protons.some((x) => x.name === "mss365") && Array.isArray(lb.electrons), JSON.stringify(lb).slice(0, 300));
 
   // backfill: collect quietly, one summary, approve all, paid over the next runs
   r = await cmd("backfill");
@@ -140,6 +148,16 @@ try {
   check("backfill paid out", devLog.includes("backfill paid"), (devLog.match(/scan:[^\n]*/g) || []).slice(-3).join(" // "));
   r = await cmd("balance", [o("user", "2001", 6)]);
   console.log("   Jake after backfill:", (r.data.embeds?.[0]?.fields || []).map((x) => x.value).join(" / "));
+
+  // chat Electrons: 1 per 10 messages, remainder carried over, linked -> Lichess account
+  const chat = (c) => fetch(`${BASE}/__test/chat`, { method: "POST", body: JSON.stringify(c) }).then((r) => r.json());
+  await chat({ "2001": { n: 25, name: "Jake" }, "4001": { n: 9, name: "Newbie" } });
+  await chat({ "2001": { n: 5, name: "Jake" }, "4001": { n: 1, name: "Newbie" } });
+  r = await cmd("balance", [o("user", "4001", 6)]);
+  check("10 messages = 1 Electron, even unlinked", text(r).includes("**1** e⁻"), text(r));
+  r = await cmd("balance", [o("lichess", "JakeStateFarm")]);
+  const jakeE = Number((text(r).match(/\*\*(\d+)\*\* e⁻/) || [])[1]);
+  check("chat Electrons go to the linked Lichess account (30 msgs = 3)", jakeE >= 3, text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

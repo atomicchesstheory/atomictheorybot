@@ -145,7 +145,7 @@ export async function siteFinished(env, since, max = 30) {
 // ---- finished site games (for Electrons) -----------------------------------------------
 
 // Finished games on atomicchesstheory.com created since `sinceIso`:
-// [{ id, players: { name: "win" | "draw" | "loss" } }] (Hand & Brain partners share the result).
+// [{ id, players: { lowercaseName: { res: "win" | "draw" | "loss", name } } }] (Hand & Brain partners share the result).
 export async function siteFinishedGames(env, sinceIso) {
   const q = `status=in.(white,black,draw)&created_at=gte.${encodeURIComponent(sinceIso)}&order=created_at.asc&limit=1000`;
   const [main, trios] = await Promise.all([
@@ -158,8 +158,8 @@ export async function siteFinishedGames(env, sinceIso) {
     if (!w.length || !bl.length || w.some((n) => bl.includes(n))) continue; // ignore games against yourself
     const res = (side) => (g.status === "draw" ? "draw" : g.status === side ? "win" : "loss");
     const players = {};
-    for (const n of w) players[n.toLowerCase()] = res("white");
-    for (const n of bl) players[n.toLowerCase()] = res("black");
+    for (const n of w) players[n.toLowerCase()] = { res: res("white"), name: n };
+    for (const n of bl) players[n.toLowerCase()] = { res: res("black"), name: n };
     out.push({ id: g.id, players });
   }
   return out;

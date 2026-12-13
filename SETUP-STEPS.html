@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atomic Theory Bot — what to do</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background: #15161a; color: #e9e9ee; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: #9a9cab; margin: 0 0 28px; }
+  .step { background: #1f2026; border: 1px solid #2d2f38; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .step h2 { font-size: 1.1rem; margin: 0 0 10px; display: flex; gap: 10px; align-items: center; }
+  .num { background: #5865f2; color: #fff; border-radius: 999px; width: 28px; height: 28px; display: inline-grid; place-items: center; font-size: 0.95rem; flex: none; }
+  ol, ul { margin: 6px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code { background: #2a2c35; padding: 2px 6px; border-radius: 6px; font-size: 0.92em; }
+  .cmd { display: flex; gap: 8px; align-items: center; background: #0f1014; border: 1px solid #2d2f38; border-radius: 8px; padding: 10px 12px; margin: 8px 0; font: 14px ui-monospace, Consolas, monospace; overflow-x: auto; }
+  .cmd span { flex: 1; white-space: nowrap; }
+  button { background: #5865f2; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; flex: none; }
+  button.done { background: #23a55a; }
+  a { color: #8fb4ff; }
+  .warn { background: #2a2416; border: 1px solid #5c4a1c; color: #f0d68a; border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 0.94rem; }
+  .ok { color: #7fdc9f; }
+  .tick { margin-top: 10px; display: flex; gap: 8px; align-items: center; color: #9a9cab; font-size: 0.94rem; }
+  .step.checked { opacity: 0.55; }
+</style>
+</head>
+<body>
+<main>
+  <h1>⚛ Atomic Theory Bot — what you need to do</h1>
+  <p class="sub">Everything else is already done. It's 4 steps, about 15 minutes total (most of it is waiting).</p>
+
+  <div class="step">
+    <h2><span class="num">1</span> Copy the bot's token</h2>
+    <ol>
+      <li>Open <a href="https://discord.com/developers/applications/1581486643632803903/bot" target="_blank">the bot page in the Discord Developer Portal</a> (Claude opened it in Chrome for you).</li>
+      <li>Click the blue <b>Reset Token</b> button → <b>Yes, do it!</b> (it may ask for your 2FA code).</li>
+      <li>Click <b>Copy</b> under the long token that appears.</li>
+    </ol>
+    <div class="warn">🔒 The token is like the bot's password. Don't paste it in Discord or send it to anyone (including Claude) — only into the terminal in step 2.</div>
+    <label class="tick"><input type="checkbox"> Done</label>
+  </div>
+
+  <div class="step">
+    <h2><span class="num">2</span> Paste the token into the terminal</h2>
+    <p>Claude started this in the <b>Terminal</b> panel of the Claude app (the <b>"bot token"</b> tab next to this chat).</p>
+    <ol>
+      <li><b>First:</b> a <b>Cloudflare</b> page opened in your browser asking to let Wrangler access your account → click <b>Allow</b>. (One-time sign-in so the terminal can save the token.) You'll see "You have granted authorization", then you can close that tab.</li>
+      <li>Back in the Terminal panel it now says <code>Enter a secret value:</code> → click into the Terminal panel.</li>
+      <li>Paste with <b>Ctrl+V</b> (or right-click). <i>Nothing will show up as you paste — that's normal, it's hidden.</i></li>
+      <li>Press <b>Enter</b>. You should see <span class="ok">✨ Success! Uploaded secret DISCORD_TOKEN</span>.</li>
+    </ol>
+    <p>If the terminal isn't there, open PowerShell and run this, then do 2–3:</p>
+    <div class="cmd"><span>cd C:\Users\heref\OneDrive\Claude\atomictheorybot; npx wrangler secret put DISCORD_TOKEN</span><button data-copy>Copy</button></div>
+    <label class="tick"><input type="checkbox"> Done</label>
+  </div>
+
+  <div class="step">
+    <h2><span class="num">3</span> Wait ~10 minutes</h2>
+    <p>The bot adds its slash commands to both servers by itself on its next check (every 10 minutes). When you type <code>/</code> in Discord and see <b>Atomic Theory Bot</b> commands, you're ready.</p>
+    <p>Still nothing after 15 minutes? Press <b>Ctrl+R</b> in Discord to refresh.</p>
+    <label class="tick"><input type="checkbox"> Done</label>
+  </div>
+
+  <div class="step">
+    <h2><span class="num">4</span> Try it in your test server</h2>
+    <p>In <b>JakeStateFarm's server</b>, type these one at a time:</p>
+    <ul>
+      <li><code>/config channel</code> → pick the channel you're in (results get posted here).</li>
+      <li><code>/link</code> → pick yourself, type <code>JakeStateFarm</code>.</li>
+      <li><code>/daily</code> → you get 5 Electrons.</li>
+      <li><code>/balance</code> → see your Protons and Electrons.</li>
+      <li><code>/payout</code> → paste <code>https://lichess.org/tournament/MKrUgOJz</code> (5th Monthly Arena) → you'll see a preview with <b>Approve &amp; pay</b> / <b>Reject</b>.</li>
+      <li><code>/config show</code> → see all the settings.</li>
+    </ul>
+    <div class="warn">Both servers share the same coins. When you're done testing, tell Claude <b>"wipe the test data"</b> and it'll reset everything before the real server goes live.</div>
+    <label class="tick"><input type="checkbox"> Done</label>
+  </div>
+
+  <div class="step">
+    <h2><span class="num">★</span> Later, in the real Atomic Theory server</h2>
+    <ul>
+      <li><code>/config channel</code> → your results channel.</li>
+      <li><code>/link</code> each member to their Lichess name.</li>
+      <li><code>/backfill</code> → after a while a summary of every past TC tournament appears → press <b>Approve all</b>.</li>
+    </ul>
+  </div>
+</main>
+<script>
+  document.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
+    await navigator.clipboard.writeText(b.previousElementSibling.textContent);
+    b.textContent = "Copied ✓"; b.classList.add("done");
+  });
+  document.querySelectorAll(".tick input").forEach((c) => c.onchange = () => c.closest(".step").classList.toggle("checked", c.checked));
+</script>
+</body>
+</html>

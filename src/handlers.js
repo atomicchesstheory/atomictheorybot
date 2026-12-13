@@ -1,9 +1,9 @@
 // Slash command and button handlers.
 
 import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
-import { getSettings, setSetting, parsePrizes, creditStmts, getBalance, fmt, SYM, NAME, utcDay } from "./db.js";
+import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, acctOfMember, mergeStmts, isDiscordAcct } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
-import { createPayout, executePayout, rejectPayout, payoutMessage, claimHeld, getPayout, esc, backfillSummary } from "./payouts.js";
+import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
   const p = BigInt((i.member && i.member.permissions) || 0);
@@ -49,36 +49,39 @@ export async function handleInteraction(i, env, ctx) {
 
 const COMMANDS = {
   async balance(i, env) {
-    const o = opts(i.data.options);
-    const id = o.user || caller(i).id;
-    const b = await getBalance(env, id);
-    const link = await env.DB.prepare("SELECT display FROM links WHERE discord_id = ?").bind(id).first();
-    const rank = async (c) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM balances WHERE ${c} > ?`).bind(b[c]).first()).n + 1;
+    const who = await target(i, env, caller(i));
+    const b = await getBalance(env, who.acct);
+    const rank = async (c) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM balances WHERE ${c} > ? AND acct NOT LIKE 'd:%'`).bind(b[c]).first()).n + 1;
     const [rp, re] = await Promise.all([rank("protons"), rank("electrons")]);
+    const ranked = !isDiscordAcct(who.acct);
+    const head = isDiscordAcct(who.acct)
+      ? `<@${who.discordId}> · *no Lichess account linked yet* — an admin can /link them`
+      : `**[${esc(b.display || who.display)}](https://lichess.org/@/${b.display || who.display})**${who.discordId ? ` · <@${who.discordId}>` : ""}`;
     return reply({ embeds: [{
       color: 0x5865f2,
-      description: `<@${id}>${link ? ` · Lichess: [${esc(link.display)}](https://lichess.org/@/${link.display})` : " · *no Lichess account linked*"}`,
+      description: head,
       fields: [
-        { name: "⚛ Protons", value: `${fmt(b.protons, "protons")}${b.protons ? ` · #${rp}` : ""}`, inline: true },
-        { name: "⚡ Electrons", value: `${fmt(b.electrons, "electrons")}${b.electrons ? ` · #${re}` : ""}`, inline: true },
+        { name: "⚛ Protons", value: `${fmt(b.protons, "protons")}${ranked && b.protons ? ` · #${rp}` : ""}`, inline: true },
+        { name: "⚡ Electrons", value: `${fmt(b.electrons, "electrons")}${ranked && b.electrons ? ` · #${re}` : ""}`, inline: true },
       ],
     }] });
   },
 
   async leaderboard(i, env) {
     const c = opts(i.data.options).currency || "protons";
-    const { results } = await env.DB.prepare(`SELECT discord_id, ${c} AS v FROM balances WHERE ${c} > 0 ORDER BY ${c} DESC, discord_id LIMIT 10`).all();
+    const { results } = await env.DB.prepare(`SELECT b.acct, b.display, b.${c} AS v, l.discord_id FROM balances b LEFT JOIN links l ON l.lichess = b.acct
+      WHERE b.${c} > 0 AND b.acct NOT LIKE 'd:%' ORDER BY b.${c} DESC, b.acct LIMIT 15`).all();
     const medal = ["🥇", "🥈", "🥉"];
-    const lines = results.map((r, k) => `${medal[k] || `\`${String(k + 1).padStart(2)}.\``} <@${r.discord_id}> — ${fmt(r.v, c)}`);
-    return reply({ embeds: [{ title: `${NAME[c]} leaderboard`, color: c === "protons" ? 0xf0b232 : 0x5865f2,
+    const lines = results.map((r, k) => `${medal[k] || `\`${String(k + 1).padStart(2)}.\``} **${esc(r.display || r.acct)}**${r.discord_id ? ` <@${r.discord_id}>` : ""} — ${fmt(r.v, c)}`);
+    return reply({ embeds: [{ title: `${NAME[c]} leaderboard`, url: `${env.SITE_URL}/play-online.html#top=${c}`, color: c === "protons" ? 0xf0b232 : 0x5865f2,
       description: lines.join("\n") || `Nobody has any ${NAME[c]} yet.` }] });
   },
 
   async daily(i, env) {
     const s = await getSettings(env);
-    const id = caller(i).id;
+    const me = caller(i);
     const today = utcDay(), yesterday = utcDay(Date.now() - 864e5);
-    const d = await env.DB.prepare("SELECT * FROM daily WHERE discord_id = ?").bind(id).first();
+    const d = await env.DB.prepare("SELECT * FROM daily WHERE discord_id = ?").bind(me.id).first();
     if (d && d.last_day === today) {
       const next = new Date(); next.setUTCHours(24, 0, 0, 0);
       return reply(`You already claimed today's Electrons. Next claim <t:${Math.floor(next / 1000)}:R> · streak ${d.streak} 🔥`, true);
@@ -86,13 +89,15 @@ const COMMANDS = {
     const streak = d && d.last_day === yesterday ? d.streak + 1 : 1;
     const bonus = streak % 7 === 0 ? Number(s.streak_bonus) || 0 : 0;
     const amount = (Number(s.daily) || 0) + bonus;
+    const a = await acctOfMember(env, me);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO daily (discord_id, last_day, streak) VALUES (?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET last_day = excluded.last_day, streak = excluded.streak")
-        .bind(id, today, streak),
-      ...creditStmts(env, id, "electrons", amount, bonus ? `daily + ${streak}-day streak bonus` : "daily", "daily:" + today),
+        .bind(me.id, today, streak),
+      ...creditMany(env, [{ acct: a.acct, display: a.display, currency: "electrons", amount, reason: bonus ? `daily + ${streak}-day streak bonus` : "daily", ref: "daily:" + today }]),
     ]);
-    const b = await getBalance(env, id);
-    return reply(`⚡ +${amount} e⁻${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`);
+    const b = await getBalance(env, a.acct);
+    return reply(`⚡ +${amount} e⁻${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`
+      + (a.linked ? "" : "\n-# Ask an admin to link your Lichess account so these join the coins you earn from games and tournaments."));
   },
 
   async link(i, env, ctx) {
@@ -102,29 +107,28 @@ const COMMANDS = {
       if (!u) return { content: `There's no Lichess account called **${esc(o.lichess)}**.` };
       const other = await env.DB.prepare("SELECT discord_id FROM links WHERE lichess = ?").bind(u.id).first();
       if (other && other.discord_id !== o.user) return { content: `**${esc(u.username)}** is already linked to <@${other.discord_id}>. /unlink them first.` };
-      await env.DB.prepare("INSERT INTO links (discord_id, lichess, display, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET lichess = excluded.lichess, display = excluded.display, linked_at = excluded.linked_at")
-        .bind(o.user, u.id, u.username, Date.now()).run();
-      const held = await claimHeld(env, u.id, o.user);
-      const extra = held.protons || held.electrons
-        ? ` They had prizes waiting: ${[held.protons && `+${held.protons} p⁺`, held.electrons && `+${held.electrons} e⁻`].filter(Boolean).join(" and ")} — paid now.` : "";
-      return { content: `🔗 <@${o.user}> is now linked to [${esc(u.username)}](https://lichess.org/@/${u.username}).${extra}` };
+      const before = await getBalance(env, "d:" + o.user);
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO links (discord_id, lichess, display, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET lichess = excluded.lichess, display = excluded.display, linked_at = excluded.linked_at")
+          .bind(o.user, u.id, u.username, Date.now()),
+        ...mergeStmts(env, "d:" + o.user, u.id, u.username),
+      ]);
+      const b = await getBalance(env, u.id);
+      const moved = before.protons || before.electrons ? ` Their Discord coins were added to it.` : "";
+      return { content: `🔗 <@${o.user}> is now linked to [${esc(u.username)}](https://lichess.org/@/${u.username}) — ${fmt(b.protons, "protons")} · ${fmt(b.electrons, "electrons")}.${moved}` };
     });
   },
 
   async unlink(i, env) {
     const o = opts(i.data.options);
     const r = await env.DB.prepare("DELETE FROM links WHERE discord_id = ?").bind(o.user).run();
-    return reply(r.meta.changes ? `Unlinked <@${o.user}>. Their balance is kept.` : `<@${o.user}> wasn't linked.`, true);
+    return reply(r.meta.changes ? `Unlinked <@${o.user}>. The coins stay with the Lichess account.` : `<@${o.user}> wasn't linked.`, true);
   },
 
   async links(i, env) {
     const { results } = await env.DB.prepare("SELECT discord_id, display FROM links ORDER BY display COLLATE NOCASE").all();
-    const held = await env.DB.prepare("SELECT lichess, SUM(amount) AS amt FROM unclaimed GROUP BY lichess ORDER BY amt DESC LIMIT 15").all();
     const lines = results.map((r) => `<@${r.discord_id}> → ${esc(r.display)}`);
-    const heldLines = held.results.map((h) => `${esc(h.lichess)} — ${h.amt} p⁺ waiting`);
-    let text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
-    if (heldLines.length) text += `\n\n**Not linked, prizes waiting**\n` + heldLines.join("\n");
-    return reply(text.slice(0, 1990), true);
+    return reply((`**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.")).slice(0, 1990), true);
   },
 
   async give(i, env) { return adjust(i, env, 1); },
@@ -193,24 +197,44 @@ function settingsText(s) {
     `Payout mode: **${s.mode}**`,
     `Default prize table (p⁺): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,
-    `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day`,
+    `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day · ${Number(s.chat_per) ? `1 per ${s.chat_per} Discord messages${Number(s.chat_cap) ? ` (up to ${s.chat_cap}/day)` : ""}` : "chat: off"}`,
     `Tournaments: ${s.only_tc === "1" ? "only ones with TC prizes in the description (1 TC = 1 p⁺)" : "all (TC prizes when listed, otherwise the default table)"}`,
     s.installed_at ? `Tracking tournaments that ended after <t:${Math.floor(Number(s.installed_at) / 1000)}:f>` : "",
   ].filter(Boolean).join("\n");
 }
 
+// Who a command is about: the "user" option (Discord member), the "lichess" option
+// (any Lichess name, linked or not), or the fallback member.
+async function target(i, env, fallback) {
+  const o = opts(i.data.options);
+  if (o.lichess) {
+    const name = String(o.lichess).trim().replace(/^@/, "");
+    const id = name.toLowerCase();
+    const link = await env.DB.prepare("SELECT discord_id, display FROM links WHERE lichess = ?").bind(id).first();
+    return { acct: id, display: link ? link.display : name, discordId: link ? link.discord_id : null };
+  }
+  const user = o.user ? (i.data.resolved && i.data.resolved.users && i.data.resolved.users[o.user]) || { id: o.user } : fallback;
+  if (!user) return null;
+  const a = await acctOfMember(env, user);
+  return { acct: a.acct, display: a.display, discordId: user.id };
+}
+
 async function adjust(i, env, sign) {
   const o = opts(i.data.options);
+  if (!o.user && !o.lichess) return reply("Pick a member (user) or type a Lichess name (lichess).", true);
+  const who = await target(i, env, null);
+  const label = who.discordId ? `<@${who.discordId}>` : `**${esc(who.display)}**`;
   let amount = o.amount;
   if (sign < 0) {
-    const b = await getBalance(env, o.user);
+    const b = await getBalance(env, who.acct);
     amount = Math.min(amount, b[o.currency]);
-    if (!amount) return reply(`<@${o.user}> has no ${NAME[o.currency]} to take.`, true);
+    if (!amount) return reply(`${label} has no ${NAME[o.currency]} to take.`, true);
   }
-  const who = caller(i);
-  await env.DB.batch(creditStmts(env, o.user, o.currency, sign * amount, `${sign > 0 ? "given" : "taken"} by ${who.global_name || who.username}${o.reason ? ": " + o.reason : ""}`, "admin"));
-  const b = await getBalance(env, o.user);
-  return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} <@${o.user}>${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
+  const me = caller(i);
+  await env.DB.batch(creditMany(env, [{ acct: who.acct, display: who.display, currency: o.currency, amount: sign * amount,
+    reason: `${sign > 0 ? "given" : "taken"} by ${me.global_name || me.username}${o.reason ? ": " + o.reason : ""}`, ref: "admin" }]));
+  const b = await getBalance(env, who.acct);
+  return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} ${label}${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
 }
 
 async function button(i, env) {

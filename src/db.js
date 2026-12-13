@@ -15,6 +15,9 @@ export const DEFAULTS = {
   draw: "2",
   loss: "1",
   game_cap: "15",        // most Electrons from site games per day
+  chat_per: "10",        // Discord messages per Electron (0 = off)
+  chat_cap: "0",         // most chat Electrons per day (0 = no limit)
+  chat_cursors: "{}",    // last message read in each channel
   min_players: "2",
   src_lichess: "1",
   src_site: "1",
@@ -60,38 +63,65 @@ function cur(c) {
   return c;
 }
 
+// Coins belong to a Lichess account (key = lowercase Lichess name), so everyone who
+// plays earns them whether or not they're linked in Discord. A Discord member who isn't
+// linked yet gets a temporary "d:<discordId>" account (for /daily, /give) that is merged
+// into their Lichess account when an admin links them.
+export const isDiscordAcct = (acct) => acct.startsWith("d:");
+
+// The account a Discord member's coins live in, and the name to show for it.
+export async function acctOfMember(env, user) {
+  const link = await env.DB.prepare("SELECT lichess, display FROM links WHERE discord_id = ?").bind(user.id).first();
+  return link ? { acct: link.lichess, display: link.display, linked: true }
+    : { acct: "d:" + user.id, display: user.global_name || user.username || "member", linked: false };
+}
+
 // Statements that add coins (amount may be negative) and log each movement.
 // D1 allows 100 bound values per statement and ~50 statements per run, so rows are
 // packed into multi-row statements.
-// entries: [{ discordId, currency, amount, reason, ref }]
+// entries: [{ acct, display, currency, amount, reason, ref }]
 export function creditMany(env, entries) {
   const stmts = [];
   for (const c of CURRENCIES) {
-    const rows = entries.filter((e) => cur(e.currency) === c && e.amount);
-    const sum = {};
-    for (const e of rows) sum[e.discordId] = (sum[e.discordId] || 0) + e.amount;
+    const sum = {}, name = {};
+    for (const e of entries) {
+      if (cur(e.currency) !== c || !e.amount) continue;
+      sum[e.acct] = (sum[e.acct] || 0) + e.amount;
+      if (e.display) name[e.acct] = e.display;
+    }
     const ids = Object.keys(sum);
-    for (let i = 0; i < ids.length; i += 50) {
-      const chunk = ids.slice(i, i + 50);
-      stmts.push(env.DB.prepare(`INSERT INTO balances (discord_id, ${c}) VALUES ${chunk.map(() => "(?, ?)").join(", ")} ON CONFLICT(discord_id) DO UPDATE SET ${c} = ${c} + excluded.${c}`)
-        .bind(...chunk.flatMap((id) => [id, sum[id]])));
+    for (let i = 0; i < ids.length; i += 33) {
+      const chunk = ids.slice(i, i + 33);
+      stmts.push(env.DB.prepare(`INSERT INTO balances (acct, display, ${c}) VALUES ${chunk.map(() => "(?, ?, ?)").join(", ")}
+        ON CONFLICT(acct) DO UPDATE SET ${c} = ${c} + excluded.${c}, display = COALESCE(excluded.display, balances.display)`)
+        .bind(...chunk.flatMap((id) => [id, name[id] || null, sum[id]])));
     }
   }
   const now = Date.now();
   const log = entries.filter((e) => e.amount);
   for (let i = 0; i < log.length; i += 16) {
     const chunk = log.slice(i, i + 16);
-    stmts.push(env.DB.prepare(`INSERT INTO ledger (discord_id, currency, amount, reason, ref, at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`)
-      .bind(...chunk.flatMap((e) => [e.discordId, e.currency, e.amount, e.reason || null, e.ref || null, now])));
+    stmts.push(env.DB.prepare(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`)
+      .bind(...chunk.flatMap((e) => [e.acct, e.currency, e.amount, e.reason || null, e.ref || null, now])));
   }
   return stmts;
 }
 
-export const creditStmts = (env, discordId, currency, amount, reason, ref) => creditMany(env, [{ discordId, currency, amount, reason, ref }]);
+export async function getBalance(env, acct) {
+  const row = await env.DB.prepare("SELECT display, protons, electrons FROM balances WHERE acct = ?").bind(acct).first();
+  return row || { display: null, protons: 0, electrons: 0 };
+}
 
-export async function getBalance(env, discordId) {
-  const row = await env.DB.prepare("SELECT protons, electrons FROM balances WHERE discord_id = ?").bind(discordId).first();
-  return row || { protons: 0, electrons: 0 };
+// Move a temporary Discord account's coins into a Lichess account (on /link).
+export function mergeStmts(env, fromAcct, toAcct, display) {
+  return [
+    env.DB.prepare(`INSERT INTO balances (acct, display, protons, electrons) SELECT ?, ?, protons, electrons FROM balances WHERE acct = ?
+      ON CONFLICT(acct) DO UPDATE SET protons = balances.protons + excluded.protons, electrons = balances.electrons + excluded.electrons, display = excluded.display`)
+      .bind(toAcct, display, fromAcct),
+    env.DB.prepare("INSERT INTO balances (acct, display) VALUES (?, ?) ON CONFLICT(acct) DO UPDATE SET display = excluded.display").bind(toAcct, display),
+    env.DB.prepare("DELETE FROM balances WHERE acct = ?").bind(fromAcct),
+    env.DB.prepare("UPDATE ledger SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),
+  ];
 }
 
 export async function linksByLichess(env, names) {
