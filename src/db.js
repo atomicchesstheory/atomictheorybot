@@ -16,7 +16,7 @@ export const DEFAULTS = {
   loss: "1",
   game_cap: "15",        // most Electrons from site games per day
   chat_per: "10",        // Discord messages per Electron (0 = off)
-  chat_cap: "0",         // most chat Electrons per day (0 = no limit)
+  chat_cap: "10",        // most chat Electrons per day (0 = no limit) — first 100 messages
   chat_cursors: "{}",    // last message read in each channel
   min_players: "2",
   src_lichess: "1",

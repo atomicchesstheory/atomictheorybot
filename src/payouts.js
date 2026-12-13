@@ -215,6 +215,8 @@ export async function scan(env, { forceGames = false } = {}) {
     }
   }
 
+  if (env.BACKFILL_ONLY) return log; // one-off local backfill runs: leave live tracking to the cron
+
   // 3. newly finished tournaments
   if (budget > 0) {
     const todo = await candidates(env, s, Number(s.installed_at), 30);
