@@ -13,7 +13,7 @@ const isAdmin = (i) => {
 const caller = (i) => (i.member && i.member.user) || i.user;
 const callerTag = (i) => { const u = caller(i); return `${u.id}|${u.global_name || u.username}`; };
 const opts = (list) => Object.fromEntries((list || []).filter((o) => o.type !== 1 && o.type !== 2).map((o) => [o.name, o.value]));
-const ADMIN_ONLY = new Set(["link", "unlink", "links", "give", "take", "payout", "config", "backfill"]);
+const ADMIN_ONLY = new Set(["link", "unlink", "links", "give", "take", "payout", "config", "backfill", "alt"]);
 
 // Long-running work: acknowledge now, finish in the background (Discord allows 3s for the first reply).
 function deferred(i, env, ctx, work, ephemeral = false) {
@@ -146,6 +146,32 @@ const COMMANDS = {
     return reply(text.slice(0, 1990), true);
   },
 
+  async alt(i, env, ctx) {
+    const o = opts(i.data.options);
+    if (o.remove) {
+      const r = await env.DB.prepare("DELETE FROM aliases WHERE alt = ?").bind(String(o.alt).trim().replace(/^@/, "").toLowerCase()).run();
+      return reply(r.meta.changes ? `**${esc(o.alt)}** is no longer an alt. It earns for itself again.` : `**${esc(o.alt)}** wasn't set as an alt.`, true);
+    }
+    return deferred(i, env, ctx, async () => {
+      const [m, a] = await Promise.all([lichessUser(String(o.main).replace(/^@/, "")), lichessUser(String(o.alt).replace(/^@/, ""))]);
+      if (!m) return { content: `There's no Lichess account called **${esc(o.main)}**.` };
+      if (!a) return { content: `There's no Lichess account called **${esc(o.alt)}**.` };
+      if (m.id === a.id) return { content: "Those are the same account." };
+      const mainIsAlt = await env.DB.prepare("SELECT main FROM aliases WHERE alt = ?").bind(m.id).first();
+      if (mainIsAlt) return { content: `**${esc(m.username)}** is itself an alt of **${esc(mainIsAlt.main)}**. Use that as the main.` };
+      const moved = await getBalance(env, a.id);
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR REPLACE INTO aliases (alt, main, main_display) VALUES (?, ?, ?)").bind(a.id, m.id, m.username),
+        env.DB.prepare("UPDATE aliases SET main = ?, main_display = ? WHERE main = ?").bind(m.id, m.username, a.id), // alts of the alt follow
+        ...mergeStmts(env, a.id, m.id, m.username),
+      ]);
+      const b = await getBalance(env, m.id);
+      return { content: `🔀 **${esc(a.username)}** is now an alt of **${esc(m.username)}**. Everything it earns goes to ${esc(m.username)}.` +
+        (moved.protons || moved.electrons ? ` Moved its ${fmt(moved.protons, "protons")} · ${fmt(moved.electrons, "electrons")} over.` : "") +
+        ` ${esc(m.username)} now has ${fmt(b.protons, "protons")} · ${fmt(b.electrons, "electrons")}.` };
+    });
+  },
+
   async give(i, env) { return adjust(i, env, 1); },
   async take(i, env) { return adjust(i, env, -1); },
 
@@ -194,7 +220,7 @@ const COMMANDS = {
       if (o.on != null) await setSetting(env, "titles_on", o.on ? "1" : "0");
     }
     if (sub.name === "electrons" || sub.name === "sources") {
-      const map = { lichess: "src_lichess", site: "src_site", only_tc: "only_tc" };
+      const map = { lichess: "src_lichess", site: "src_site", only_tc: "only_tc", summary_channel: "electron_channel" };
       for (const [k, v] of Object.entries(o)) await setSetting(env, map[k] || k, typeof v === "boolean" ? (v ? "1" : "0") : v);
     }
     return reply(settingsText(await getSettings(env)), true);

@@ -34,8 +34,21 @@ async function wanted(env, s) {
   const { results } = await env.DB.prepare(`SELECT l.discord_id, COALESCE(b.protons, 0) AS p, COALESCE(b.electrons, 0) AS e
     FROM links l LEFT JOIN balances b ON b.acct = l.lichess`).all();
   const out = {};
-  for (const r of results) out[r.discord_id] = [titleFor(lad.protons, r.p), titleFor(lad.electrons, r.e)].filter(Boolean);
+  for (const r of results) {
+    const t = [titleFor(lad.protons, r.p), titleFor(lad.electrons, r.e)].filter(Boolean);
+    const league = leagueOf(t);
+    out[r.discord_id] = league ? [...t, league] : t;
+  }
   return out;
+}
+
+// The overall league role ("Silver") = the best tier across both ladders. These six roles
+// are hoisted (shown separately) and ordered Diamond > … > Wooden so the member list sorts by league.
+export const LEAGUES = ["Wooden", "Bronze", "Silver", "Gold", "Platinum", "Diamond"];
+export function leagueOf(titles) {
+  let best = -1;
+  for (const t of titles) LEAGUES.forEach((L, i) => { if (t.toLowerCase().includes(L.toLowerCase()) && i > best) best = i; });
+  return best >= 0 ? LEAGUES[best] : null;
 }
 
 const MAX_CHANGES = 40; // free plan: ~50 requests per run
@@ -51,6 +64,7 @@ export async function syncTitles(env) {
   const lad = laddersOf(s);
   const allNames = new Map();
   for (const steps of Object.values(lad)) steps.forEach((st, i) => allNames.set(st.name, tierColor(st.name, i)));
+  LEAGUES.forEach((L, i) => allNames.set(L, tierColor(L, i)));
   const { results: given } = await env.DB.prepare("SELECT guild, discord_id, role_name, absent_at FROM titles").all();
   let changes = 0;
   const log = [];
@@ -61,6 +75,7 @@ export async function syncTitles(env) {
     try { roles = await api(env, "GET", `/guilds/${g}/roles`); } catch (e) { log.push(`${g}: ${e.message.slice(0, 80)}`); continue; }
     const idOf = {};
     for (const r of roles) if (allNames.has(r.name)) idOf[r.name] = r.id;
+    let newLeague = false;
     const mine = given.filter((x) => x.guild === g);
     const have = {};
     for (const x of mine) (have[x.discord_id] = have[x.discord_id] || []).push(x);
@@ -80,8 +95,10 @@ export async function syncTitles(env) {
         }
         for (const n of add) {
           if (!idOf[n]) {
-            const made = await api(env, "POST", `/guilds/${g}/roles`, { name: n, color: allNames.get(n), mentionable: false, hoist: false });
+            const league = LEAGUES.includes(n);
+            const made = await api(env, "POST", `/guilds/${g}/roles`, { name: n, color: allNames.get(n), mentionable: false, hoist: league });
             idOf[n] = made.id; changes++;
+            if (league) newLeague = true;
           }
           await api(env, "PUT", `/guilds/${g}/members/${id}/roles/${idOf[n]}`); changes++;
           await env.DB.batch([
@@ -95,6 +112,16 @@ export async function syncTitles(env) {
           await env.DB.prepare("INSERT OR REPLACE INTO titles (guild, discord_id, role_name, absent_at) VALUES (?, ?, '*', ?)").bind(g, id, Date.now()).run();
         } else log.push(`error ${id}: ${e.message.slice(0, 120)}`);
       }
+    }
+    // keep the league roles stacked Diamond (top) … Wooden, just above the lowest roles
+    if (newLeague) {
+      try {
+        const fresh = await api(env, "GET", `/guilds/${g}/roles`);
+        const lr = LEAGUES.map((L) => fresh.find((r) => r.name === L)).filter(Boolean);
+        const base = Math.min(...lr.map((r) => r.position));
+        await api(env, "PATCH", `/guilds/${g}/roles`, lr.map((r, i) => ({ id: r.id, position: base + i })));
+        changes += 2;
+      } catch (e) { log.push("order: " + e.message.slice(0, 100)); }
     }
   }
   return `titles: ${changes} change(s) ${log.join(" ")}`.trim();

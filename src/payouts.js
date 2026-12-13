@@ -10,6 +10,7 @@ import { COMMANDS, commandsHash } from "./commands.js";
 import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay, SYM } from "./db.js";
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
 import { laddersOf, titleFor } from "./titles.js";
+import { dailyElectronSummary } from "./chat.js";
 
 const MEDAL = ["🥇", "🥈", "🥉"];
 export const esc = (s) => String(s).replace(/([\\_*~`|>])/g, "\\$1");
@@ -173,7 +174,7 @@ export async function scan(env, { forceGames = false } = {}) {
   const s = await getSettings(env);
   const log = [];
   try { if (await ensureCommands(env, s)) log.push("registered commands"); } catch (e) { log.push("command registration failed: " + e.message); }
-  try { const e = await ensureEmojis(env, s); if (e) log.push(e); } catch (e) { log.push("emoji upload failed: " + e.message); }
+  try { const e = await ensureEmojis(env, s); if (e) log.push(e); } catch (e) { log.push("emoji upload failed: " + e.message); await setSetting(env, "emoji_error", String(e.message).slice(0, 500)); }
   if (!s.installed_at) {
     // first run: start the clock now (past tournaments come in through /backfill instead)
     await setSetting(env, "installed_at", Date.now());
@@ -234,6 +235,9 @@ export async function scan(env, { forceGames = false } = {}) {
       } catch (e) { log.push(`error on ${ref.key}: ${e.message}`); }
     }
   }
+
+  // 5. once a day: Electrons summary post
+  try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); }
 
   // 4. Electrons for site games
   if (forceGames || new Date().getUTCMinutes() < 10 || new Date().getUTCMinutes() >= 30 && new Date().getUTCMinutes() < 40) {

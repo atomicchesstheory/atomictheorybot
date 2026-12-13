@@ -36,6 +36,10 @@ export const COMMANDS = [
   { name: "payout", description: "Preview the payout for a tournament (Lichess or atomicchesstheory.com link)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [{ type: 3, name: "link", description: "Tournament link", required: true }] },
   { name: "backfill", description: "Convert every past TC tournament into Protons (one summary to approve)", default_member_permissions: ADMIN, ...GUILD_ONLY },
+  { name: "alt", description: "Make a Lichess account an alt: everything it earns goes to the main account", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [{ type: 3, name: "main", description: "The main Lichess account", required: true },
+      { type: 3, name: "alt", description: "The alt Lichess account", required: true },
+      { type: 5, name: "remove", description: "Undo: the alt earns for itself again", required: false }] },
   { name: "config", description: "Bot settings", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [
       { type: 1, name: "show", description: "Show the current settings" },
@@ -56,7 +60,8 @@ export const COMMANDS = [
           { type: 4, name: "loss", description: "Electrons for a loss", required: false, min_value: 0 },
           { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 },
           { type: 4, name: "chat_per", description: "Discord messages per Electron (0 = off)", required: false, min_value: 0 },
-          { type: 4, name: "chat_cap", description: "Most chat Electrons per day (0 = no limit)", required: false, min_value: 0 }] },
+          { type: 4, name: "chat_cap", description: "Most chat Electrons per day (0 = no limit)", required: false, min_value: 0 },
+          { type: 7, name: "summary_channel", description: "Where the daily Electrons summary is posted", required: false, channel_types: [0, 5] }] },
       { type: 1, name: "titles", description: "Discord title roles earned from Protons and Electrons",
         options: [
           { type: 5, name: "on", description: "Give out title roles", required: false },

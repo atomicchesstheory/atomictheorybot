@@ -187,6 +187,14 @@ try {
   check("/link tops up to the old balance", text(r).includes("Topped up") && text(r).includes("**50** p⁺") && text(r).includes("**20** e⁻"), text(r));
   r = await cmd("link", [o("user", "5001", 6), o("lichess", "Jungle_Beetle")]);
   check("floor only applies once", !text(r).includes("Topped up") && text(r).includes("**50** p⁺"), text(r));
+
+  // /alt: the alt's coins move to the main, and future earnings follow
+  r = await cmd("give", [o("lichess", "Basilegg"), o("currency", "protons"), o("amount", 4, 4)]);
+  r = await cmd("alt", [o("main", "atcly"), o("alt", "Basilegg")]);
+  check("/alt moves the alt's coins to the main", text(r).includes("is now an alt of") && text(r).includes("Moved"), text(r));
+  r = await cmd("give", [o("lichess", "Basilegg"), o("currency", "electrons"), o("amount", 9, 4)]);
+  r = await cmd("balance", [o("lichess", "atcly")]);
+  check("alt earnings go to the main after /alt", text(r).includes("**9** e⁻"), text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

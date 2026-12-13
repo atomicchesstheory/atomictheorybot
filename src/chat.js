@@ -87,3 +87,46 @@ export async function creditChat(env, s, counts) {
   await env.DB.batch(stmts);
   return `${total} Electron(s)`;
 }
+
+// ---- daily Electrons summary ----------------------------------------------------------
+// One post a day (instead of a message per game / chat Electron): who earned Electrons
+// since the last summary and from what. Posted on the first run after `summary_hour` UTC.
+export async function dailyElectronSummary(env, s, { force = false } = {}) {
+  const ch = s.electron_channel;
+  if (!ch) return "";
+  const now = Date.now();
+  const hour = Number(s.summary_hour ?? 6);
+  const today = new Date(now); today.setUTCHours(hour, 0, 0, 0);
+  const due = today.getTime() <= now ? today.getTime() : today.getTime() - 864e5; // latest summary time that has passed
+  const last = Number(s.summary_last || 0);
+  if (!force && last >= due) return "";
+  const from = last || due - 864e5;
+  const { results } = await env.DB.prepare(`SELECT l.acct, b.display, k.discord_id,
+      SUM(CASE WHEN l.ref LIKE 'games:%' THEN l.amount ELSE 0 END) AS games,
+      SUM(CASE WHEN l.ref LIKE 'chat:%' THEN l.amount ELSE 0 END) AS chat,
+      SUM(CASE WHEN l.ref LIKE 'daily:%' THEN l.amount ELSE 0 END) AS daily,
+      SUM(l.amount) AS total
+    FROM ledger l LEFT JOIN balances b ON b.acct = l.acct LEFT JOIN links k ON k.lichess = l.acct
+    WHERE l.currency = 'electrons' AND l.at >= ? AND l.at < ? AND l.amount > 0
+      AND (l.ref LIKE 'games:%' OR l.ref LIKE 'chat:%' OR l.ref LIKE 'daily:%')
+    GROUP BY l.acct ORDER BY total DESC LIMIT 25`).bind(from, due).all();
+  await setSetting(env, "summary_last", String(due));
+  if (!results.length) return "summary: nobody earned Electrons";
+  const { SYM, fmt } = await import("./db.js");
+  const sum = results.reduce((a, r) => a + r.total, 0);
+  const name = (r) => r.acct.startsWith("d:") ? `<@${r.acct.slice(2)}>` : `**${(r.display || r.acct).replace(/([*_`~|])/g, "\\$1")}**${r.discord_id ? ` <@${r.discord_id}>` : ""}`;
+  const parts = (r) => [r.games && `${r.games} games`, r.chat && `${r.chat} chat`, r.daily && `${r.daily} daily`].filter(Boolean).join(" · ");
+  const medal = ["🥇", "🥈", "🥉"];
+  const lines = results.map((r, i) => `${medal[i] || "•"} ${name(r)} +${r.total} ${SYM.electrons} *(${parts(r)})*`);
+  const day = new Date(due - 864e5 / 2).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Chicago" });
+  await api(env, "POST", `/channels/${ch}/messages`, {
+    allowed_mentions: { parse: [] },
+    embeds: [{
+      title: `${SYM.electrons.startsWith("<") ? "" : "⚡ "}Electrons earned · ${day}`,
+      description: `${lines.join("\n")}\n\n**${results.length}** player${results.length === 1 ? "" : "s"} earned **${sum.toLocaleString("en-US")}** ${SYM.electrons} today.`.slice(0, 4000),
+      color: 0x3b82f6,
+      footer: { text: "Earn Electrons by playing on atomicchesstheory.com, chatting here, and /daily" },
+    }],
+  });
+  return `summary: posted (${results.length} players)`;
+}

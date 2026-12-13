@@ -19,6 +19,8 @@ export const DEFAULTS = {
   chat_cap: "10",        // most chat Electrons per day (0 = no limit) — first 100 messages
   chat_cursors: "{}",
   titles_on: "1",
+  electron_channel: "",  // where the daily Electrons summary is posted
+  summary_hour: "6",     // UTC hour of the daily summary (6 = midnight US Central)
   titles_protons: "10:Wooden Proton,50:Bronze Proton,100:Silver Proton,250:Gold Proton,500:Platinum Proton,1000:Diamond Proton",
   titles_electrons: "50:Wooden Electron,250:Bronze Electron,500:Silver Electron,1250:Gold Electron,2500:Platinum Electron,5000:Diamond Electron",    // last message read in each channel
   min_players: "2",
