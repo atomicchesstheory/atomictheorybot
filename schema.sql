@@ -82,3 +82,13 @@ CREATE TABLE IF NOT EXISTS titles (
   absent_at  INTEGER,
   PRIMARY KEY (guild, discord_id, role_name)
 );
+
+-- starting balances from the old currency bot (TC -> Protons, SC -> Electrons), per Discord
+-- member; applied once on /link as "at least this much"
+CREATE TABLE IF NOT EXISTS floors (
+  discord_id TEXT PRIMARY KEY,
+  name       TEXT,
+  protons    INTEGER NOT NULL DEFAULT 0,
+  electrons  INTEGER NOT NULL DEFAULT 0,
+  applied_at INTEGER
+);

@@ -1,7 +1,7 @@
 // Slash command and button handlers.
 
 import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
-import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, acctOfMember, mergeStmts, isDiscordAcct } from "./db.js";
+import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, acctOfMember, mergeStmts, isDiscordAcct, applyFloorStmts } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
@@ -58,7 +58,10 @@ const COMMANDS = {
     const lad = laddersOf(await getSettings(env));
     const titles = [titleFor(lad.protons, b.protons), titleFor(lad.electrons, b.electrons)].filter(Boolean);
     const head = isDiscordAcct(who.acct)
-      ? `<@${who.discordId}> · *no Lichess account linked yet* — an admin can /link them`
+      ? `<@${who.discordId}> · *no Lichess account linked yet* — an admin can /link them` + (await (async () => {
+          const f = await env.DB.prepare("SELECT protons, electrons FROM floors WHERE discord_id = ? AND applied_at IS NULL").bind(who.discordId).first();
+          return f && (f.protons || f.electrons) ? `\n⏳ Old balance waiting: **${f.protons}** p⁺ · **${f.electrons}** e⁻ (added when linked)` : "";
+        })())
       : `**[${esc(b.display || who.display)}](https://lichess.org/@/${b.display || who.display})**${who.discordId ? ` · <@${who.discordId}>` : ""}`;
     return reply({ embeds: [{
       color: 0x5865f2,
@@ -117,8 +120,12 @@ const COMMANDS = {
           .bind(o.user, u.id, u.username, Date.now()),
         ...mergeStmts(env, "d:" + o.user, u.id, u.username),
       ]);
+      const fl = await applyFloorStmts(env, o.user, u.id, u.username);
+      if (fl.stmts.length) await env.DB.batch(fl.stmts);
       const b = await getBalance(env, u.id);
-      const moved = before.protons || before.electrons ? ` Their Discord coins were added to it.` : "";
+      let moved = before.protons || before.electrons ? ` Their Discord coins were added to it.` : "";
+      if (fl.added && (fl.added.protons || fl.added.electrons)) moved += ` Topped up to their old balance (${fl.added.floor.protons} TC / ${fl.added.floor.electrons} SC): ${[fl.added.protons && `+${fl.added.protons} p⁺`, fl.added.electrons && `+${fl.added.electrons} e⁻`].filter(Boolean).join(", ")}.`;
+      else if (fl.added) moved += ` Already at or above their old balance (${fl.added.floor.protons} TC / ${fl.added.floor.electrons} SC).`;
       return { content: `🔗 <@${o.user}> is now linked to [${esc(u.username)}](https://lichess.org/@/${u.username}) — ${fmt(b.protons, "protons")} · ${fmt(b.electrons, "electrons")}.${moved}` };
     });
   },
@@ -132,7 +139,10 @@ const COMMANDS = {
   async links(i, env) {
     const { results } = await env.DB.prepare("SELECT discord_id, display FROM links ORDER BY display COLLATE NOCASE").all();
     const lines = results.map((r) => `<@${r.discord_id}> → ${esc(r.display)}`);
-    return reply((`**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.")).slice(0, 1990), true);
+    const { results: wait } = await env.DB.prepare("SELECT discord_id, protons, electrons FROM floors WHERE applied_at IS NULL ORDER BY protons DESC, electrons DESC").all();
+    let text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
+    if (wait.length) text += `\n\n**Not linked yet: old TC/SC waiting (${wait.length})**\n` + wait.map((w) => `<@${w.discord_id}> ${w.protons} TC / ${w.electrons} SC`).join("\n");
+    return reply(text.slice(0, 1990), true);
   },
 
   async give(i, env) { return adjust(i, env, 1); },

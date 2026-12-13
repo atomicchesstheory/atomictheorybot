@@ -119,6 +119,22 @@ export async function getBalance(env, acct) {
   return row || { display: null, protons: 0, electrons: 0 };
 }
 
+// Starting balances carried over from the old TC/SC currency bot, per Discord member.
+// Applied once when the member is linked: their Lichess account is topped up to at least
+// this much (coins they already earned count toward it, so nothing is paid twice).
+export async function applyFloorStmts(env, discordId, acct, display) {
+  const f = await env.DB.prepare("SELECT * FROM floors WHERE discord_id = ? AND applied_at IS NULL").bind(discordId).first();
+  if (!f) return { stmts: [], added: null };
+  const b = await getBalance(env, acct);
+  const dp = Math.max(0, f.protons - b.protons), de = Math.max(0, f.electrons - b.electrons);
+  const stmts = creditMany(env, [
+    { acct, display, currency: "protons", amount: dp, reason: `starting balance: ${f.protons} TC from the old bot`, ref: "floor:" + discordId },
+    { acct, display, currency: "electrons", amount: de, reason: `starting balance: ${f.electrons} SC from the old bot`, ref: "floor:" + discordId },
+  ]);
+  stmts.push(env.DB.prepare("UPDATE floors SET applied_at = ? WHERE discord_id = ?").bind(Date.now(), discordId));
+  return { stmts, added: { protons: dp, electrons: de, floor: f } };
+}
+
 // Move a temporary Discord account's coins into a Lichess account (on /link).
 export function mergeStmts(env, fromAcct, toAcct, display) {
   return [

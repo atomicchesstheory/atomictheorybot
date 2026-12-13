@@ -178,6 +178,15 @@ try {
   check("/config titles", text(r).includes("5 Tiny, 20 Big"), text(r));
   r = await cmd("balance", [o("lichess", "maxwellssilvrhaMMer")]);
   check("/balance shows titles", text(r).includes("Titles"), text(r));
+
+  // old TC/SC floors: topped up on /link, counting what they already earned
+  await fetch(`${BASE}/__test/sql`, { method: "POST", body: "INSERT INTO floors (discord_id, name, protons, electrons) VALUES ('5001', 'Jungle', 50, 20)" });
+  r = await cmd("balance", [o("user", "5001", 6)]);
+  check("unlinked member sees their old balance waiting", text(r).includes("Old balance waiting") && text(r).includes("**50** p⁺"), text(r));
+  r = await cmd("link", [o("user", "5001", 6), o("lichess", "Jungle_Beetle")]);
+  check("/link tops up to the old balance", text(r).includes("Topped up") && text(r).includes("**50** p⁺") && text(r).includes("**20** e⁻"), text(r));
+  r = await cmd("link", [o("user", "5001", 6), o("lichess", "Jungle_Beetle")]);
+  check("floor only applies once", !text(r).includes("Topped up") && text(r).includes("**50** p⁺"), text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();
