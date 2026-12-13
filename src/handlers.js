@@ -68,8 +68,8 @@ const COMMANDS = {
       color: 0x5865f2,
       description: head,
       fields: [
-        { name: "⚛ Protons", value: `${fmt(b.protons, "protons")}${ranked && b.protons ? ` · #${rp}` : ""}`, inline: true },
-        { name: "⚡ Electrons", value: `${fmt(b.electrons, "electrons")}${ranked && b.electrons ? ` · #${re}` : ""}`, inline: true },
+        { name: "Protons", value: `${fmt(b.protons, "protons")}${ranked && b.protons ? ` · #${rp}` : ""}`, inline: true },
+        { name: "Electrons", value: `${fmt(b.electrons, "electrons")}${ranked && b.electrons ? ` · #${re}` : ""}`, inline: true },
         ...(titles.length ? [{ name: "🏅 Titles", value: titles.join(" · "), inline: false }] : []),
       ],
     }] });
@@ -104,7 +104,7 @@ const COMMANDS = {
       ...creditMany(env, [{ acct: a.acct, display: a.display, currency: "electrons", amount, reason: bonus ? `daily + ${streak}-day streak bonus` : "daily", ref: "daily:" + today }]),
     ]);
     const b = await getBalance(env, a.acct);
-    return reply(`⚡ +${amount} ${SYM.electrons}${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`
+    return reply(`+${amount} ${SYM.electrons}${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`
       + (a.linked ? "" : "\n-# Ask an admin to link your Lichess account so these join the coins you earn from games and tournaments."));
   },
 

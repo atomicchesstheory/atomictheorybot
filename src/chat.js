@@ -122,7 +122,7 @@ export async function dailyElectronSummary(env, s, { force = false } = {}) {
   await api(env, "POST", `/channels/${ch}/messages`, {
     allowed_mentions: { parse: [] },
     embeds: [{
-      title: `${SYM.electrons.startsWith("<") ? "" : "⚡ "}Electrons earned · ${day}`,
+      title: `Electrons earned · ${day}`,
       description: `${lines.join("\n")}\n\n**${results.length}** player${results.length === 1 ? "" : "s"} earned **${sum.toLocaleString("en-US")}** ${SYM.electrons} today.`.slice(0, 4000),
       color: 0x3b82f6,
       footer: { text: "Earn Electrons by playing on atomicchesstheory.com, chatting here, and /daily" },

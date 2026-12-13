@@ -134,7 +134,7 @@ export async function backfillSummary(env) {
     "-# Protons go to each player's Lichess account, linked in Discord or not. You can check any single tournament with /payout first.",
   ].join("\n");
   return {
-    embeds: [{ title: "⚛ Past tournaments → Protons", color: state === "paid" ? 0x23a55a : state === "approved" ? 0x5865f2 : 0xf0b232, description: desc,
+    embeds: [{ title: "Past tournaments → Protons", color: state === "paid" ? 0x23a55a : state === "approved" ? 0x5865f2 : 0xf0b232, description: desc,
       footer: { text: state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved — paying a few tournaments every 10 minutes" : "All paid" } }],
     components: state === "pending" && pend.length ? [{ type: 1, components: [
       { type: 2, style: 3, label: `Approve all ${pend.length}`, custom_id: "payall:backfill" },
