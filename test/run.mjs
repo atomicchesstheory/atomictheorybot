@@ -167,6 +167,17 @@ try {
   r = await cmd("balance", [o("lichess", "JakeStateFarm")]);
   const jakeP1 = Number((text(r).match(/\*\*(\d+)\*\* p⁺/) || [])[1]);
   check("alt account coins go to the main account", jakeP1 === jakeP0 + 7, jakeP0 + " -> " + jakeP1);
+
+  // titles + breakdown
+  const lb2 = await fetch(`${BASE}/leaderboard`).then((x) => x.json());
+  const jk = lb2.protons.find((x) => x.name === "JakeStateFarm");
+  check("leaderboard shows titles", jk && jk.title === (jk.amount >= 100 ? "Silver Proton" : jk.amount >= 50 ? "Bronze Proton" : "Wooden Proton"), JSON.stringify(jk));
+  const hist = await fetch(`${BASE}/history?name=maxwellssilvrhaMMer`).then((x) => x.json());
+  check("history lists Proton wins with links", hist.protons.some((x) => /3rd in Hyper Championship/.test(x.reason) && /lichess.org\/tournament\/JnxehJVX/.test(x.url)), JSON.stringify(hist).slice(0, 300));
+  r = await cmd("config", [{ type: 1, name: "titles", options: [o("protons", "5:Tiny,20:Big")] }]);
+  check("/config titles", text(r).includes("5 Tiny, 20 Big"), text(r));
+  r = await cmd("balance", [o("lichess", "maxwellssilvrhaMMer")]);
+  check("/balance shows titles", text(r).includes("Titles"), text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

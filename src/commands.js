@@ -57,6 +57,11 @@ export const COMMANDS = [
           { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 },
           { type: 4, name: "chat_per", description: "Discord messages per Electron (0 = off)", required: false, min_value: 0 },
           { type: 4, name: "chat_cap", description: "Most chat Electrons per day (0 = no limit)", required: false, min_value: 0 }] },
+      { type: 1, name: "titles", description: "Discord title roles earned from Protons and Electrons",
+        options: [
+          { type: 5, name: "on", description: "Give out title roles", required: false },
+          { type: 3, name: "protons", description: "Ladder, e.g. 10:Quark,50:Proton,100:Nucleus", required: false },
+          { type: 3, name: "electrons", description: "Ladder, e.g. 25:Spark,100:Charged,250:Ion", required: false }] },
       { type: 1, name: "sources", description: "Which tournaments are tracked",
         options: [
           { type: 5, name: "lichess", description: "Lichess team tournaments", required: false },

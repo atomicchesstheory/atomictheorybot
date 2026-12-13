@@ -4,8 +4,9 @@
 
 import { verifyRequest, json } from "./discord.js";
 import { handleInteraction } from "./handlers.js";
-import { scan, leaderboardData } from "./payouts.js";
+import { scan, leaderboardData, historyData } from "./payouts.js";
 import { scanChat, creditChat } from "./chat.js";
+import { syncTitles } from "./titles.js";
 import { getSettings } from "./db.js";
 
 export default {
@@ -14,6 +15,11 @@ export default {
     if (request.method === "GET" && url.pathname === "/leaderboard") {
       // public, read-only: used by the leaderboard tabs on atomicchesstheory.com
       return new Response(JSON.stringify(await leaderboardData(env)), { headers: {
+        "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+    }
+    if (request.method === "GET" && url.pathname === "/history") {
+      // public, read-only: how one player earned their coins (Currencies page breakdown)
+      return new Response(JSON.stringify(await historyData(env, url.searchParams.get("name") || "")), { headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
     }
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
@@ -31,6 +37,10 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    if (event.cron === "2-59/10 * * * *") {
+      ctx.waitUntil(syncTitles(env).then((r) => console.log(r)).catch((e) => console.error("titles failed", e)));
+      return;
+    }
     if (event.cron === "5-59/10 * * * *") {
       ctx.waitUntil(scanChat(env).then((r) => console.log(r)).catch((e) => console.error("chat failed", e)));
       return;

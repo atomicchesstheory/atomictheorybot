@@ -17,7 +17,10 @@ export const DEFAULTS = {
   game_cap: "15",        // most Electrons from site games per day
   chat_per: "10",        // Discord messages per Electron (0 = off)
   chat_cap: "10",        // most chat Electrons per day (0 = no limit) — first 100 messages
-  chat_cursors: "{}",    // last message read in each channel
+  chat_cursors: "{}",
+  titles_on: "1",
+  titles_protons: "10:Wooden Proton,50:Bronze Proton,100:Silver Proton,250:Gold Proton,500:Platinum Proton,1000:Diamond Proton",
+  titles_electrons: "25:Wooden Electron,100:Bronze Electron,250:Silver Electron,500:Gold Electron,1000:Platinum Electron,2500:Diamond Electron",    // last message read in each channel
   min_players: "2",
   src_lichess: "1",
   src_site: "1",

@@ -9,6 +9,7 @@ import { api } from "./discord.js";
 import { COMMANDS, commandsHash } from "./commands.js";
 import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay } from "./db.js";
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
+import { laddersOf, titleFor } from "./titles.js";
 
 const MEDAL = ["🥇", "🥈", "🥉"];
 export const esc = (s) => String(s).replace(/([\\_*~`|>])/g, "\\$1");
@@ -294,6 +295,31 @@ export async function awardGames(env, s) {
 // Public leaderboard data for the website (every Lichess account with coins).
 export async function leaderboardData(env) {
   const q = (c) => env.DB.prepare(`SELECT COALESCE(display, acct) AS name, ${c} AS amount FROM balances WHERE ${c} > 0 AND acct NOT LIKE 'd:%' ORDER BY ${c} DESC, acct LIMIT 100`).all();
-  const [p, e] = await Promise.all([q("protons"), q("electrons")]);
-  return { protons: p.results, electrons: e.results, updated: Date.now() };
+  const [p, e, s] = await Promise.all([q("protons"), q("electrons"), getSettings(env)]);
+  const lad = laddersOf(s);
+  for (const r of p.results) r.title = titleFor(lad.protons, r.amount);
+  for (const r of e.results) r.title = titleFor(lad.electrons, r.amount);
+  return { protons: p.results, electrons: e.results, titles: lad, updated: Date.now() };
+}
+
+// Public breakdown of one Lichess account: every Proton entry (with the tournament link)
+// and Electrons grouped by source.
+export async function historyData(env, name) {
+  const acct = String(name).trim().toLowerCase().slice(0, 40);
+  if (!acct || acct.startsWith("d:")) return { name, protons: [], electrons: {} };
+  const [bal, prot, elec] = await Promise.all([
+    env.DB.prepare("SELECT display, protons, electrons FROM balances WHERE acct = ?").bind(acct).first(),
+    env.DB.prepare(`SELECT l.amount, l.reason, l.at, p.url, p.finished_at FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
+      WHERE l.acct = ? AND l.currency = 'protons' ORDER BY COALESCE(p.finished_at, l.at) DESC LIMIT 200`).bind(acct).all(),
+    env.DB.prepare(`SELECT CASE WHEN ref LIKE 'daily:%' THEN 'daily' WHEN ref LIKE 'chat:%' THEN 'chat' WHEN ref LIKE 'games:%' THEN 'games' ELSE 'other' END AS src,
+      SUM(amount) AS amount FROM ledger WHERE acct = ? AND currency = 'electrons' GROUP BY src`).bind(acct).all(),
+  ]);
+  return {
+    name: bal ? bal.display || acct : name,
+    titles: await (async () => { const lad = laddersOf(await getSettings(env)); return bal ? [titleFor(lad.protons, bal.protons), titleFor(lad.electrons, bal.electrons)].filter(Boolean) : []; })(),
+    protons_total: bal ? bal.protons : 0,
+    electrons_total: bal ? bal.electrons : 0,
+    protons: prot.results.map((r) => ({ amount: r.amount, reason: r.reason, url: r.url || null, at: r.finished_at || r.at })),
+    electrons: Object.fromEntries(elec.results.map((r) => [r.src, r.amount])),
+  };
 }

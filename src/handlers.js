@@ -3,6 +3,7 @@
 import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
 import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, acctOfMember, mergeStmts, isDiscordAcct } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
+import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -54,6 +55,8 @@ const COMMANDS = {
     const rank = async (c) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM balances WHERE ${c} > ? AND acct NOT LIKE 'd:%'`).bind(b[c]).first()).n + 1;
     const [rp, re] = await Promise.all([rank("protons"), rank("electrons")]);
     const ranked = !isDiscordAcct(who.acct);
+    const lad = laddersOf(await getSettings(env));
+    const titles = [titleFor(lad.protons, b.protons), titleFor(lad.electrons, b.electrons)].filter(Boolean);
     const head = isDiscordAcct(who.acct)
       ? `<@${who.discordId}> · *no Lichess account linked yet* — an admin can /link them`
       : `**[${esc(b.display || who.display)}](https://lichess.org/@/${b.display || who.display})**${who.discordId ? ` · <@${who.discordId}>` : ""}`;
@@ -63,6 +66,7 @@ const COMMANDS = {
       fields: [
         { name: "⚛ Protons", value: `${fmt(b.protons, "protons")}${ranked && b.protons ? ` · #${rp}` : ""}`, inline: true },
         { name: "⚡ Electrons", value: `${fmt(b.electrons, "electrons")}${ranked && b.electrons ? ` · #${re}` : ""}`, inline: true },
+        ...(titles.length ? [{ name: "🏅 Titles", value: titles.join(" · "), inline: false }] : []),
       ],
     }] });
   },
@@ -171,6 +175,13 @@ const COMMANDS = {
       await setSetting(env, "mode", o.mode);
       return reply(o.mode === "auto" ? "Payouts now happen automatically when a tournament ends." : "Each payout now waits for an admin to press **Approve & pay**.", true);
     }
+    if (sub.name === "titles") {
+      for (const k of ["protons", "electrons"]) if (o[k] != null) {
+        if (!parseLadder(o[k]).length) return reply(`Couldn't read the ${k} ladder. Use amount:name pairs, e.g. 10:Quark,50:Proton`, true);
+        await setSetting(env, "titles_" + k, o[k]);
+      }
+      if (o.on != null) await setSetting(env, "titles_on", o.on ? "1" : "0");
+    }
     if (sub.name === "electrons" || sub.name === "sources") {
       const map = { lichess: "src_lichess", site: "src_site", only_tc: "only_tc" };
       for (const [k, v] of Object.entries(o)) await setSetting(env, map[k] || k, typeof v === "boolean" ? (v ? "1" : "0") : v);
@@ -199,6 +210,7 @@ function settingsText(s) {
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,
     `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day · ${Number(s.chat_per) ? `1 per ${s.chat_per} Discord messages${Number(s.chat_cap) ? ` (up to ${s.chat_cap}/day)` : ""}` : "chat: off"}`,
     `Tournaments: ${s.only_tc === "1" ? "only ones with TC prizes in the description (1 TC = 1 p⁺)" : "all (TC prizes when listed, otherwise the default table)"}`,
+    `Titles: ${s.titles_on === "1" ? "on" : "off"} · Protons ${parseLadder(s.titles_protons).map((t) => `${t.at} ${t.name}`).join(", ")} · Electrons ${parseLadder(s.titles_electrons).map((t) => `${t.at} ${t.name}`).join(", ")}`,
     s.installed_at ? `Tracking tournaments that ended after <t:${Math.floor(Number(s.installed_at) / 1000)}:f>` : "",
   ].filter(Boolean).join("\n");
 }

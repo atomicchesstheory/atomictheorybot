@@ -73,3 +73,12 @@ CREATE TABLE IF NOT EXISTS aliases (
   main         TEXT NOT NULL,
   main_display TEXT NOT NULL
 );
+
+-- title roles the bot has given (so it only ever removes roles it gave); role_name '*' = not in that server
+CREATE TABLE IF NOT EXISTS titles (
+  guild      TEXT NOT NULL,
+  discord_id TEXT NOT NULL,
+  role_name  TEXT NOT NULL,
+  absent_at  INTEGER,
+  PRIMARY KEY (guild, discord_id, role_name)
+);
