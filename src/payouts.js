@@ -78,7 +78,7 @@ export function payoutMessage(row, extraNotes = []) {
   if (row.basis) notes.push(`Prizes: ${row.basis}.`);
   notes.push(...extraNotes);
   if (!lines.length) notes.push("Nobody who played is in the prize places, so there's nothing to pay.");
-  const by = row.decided_by === "auto" ? " automatically" : row.decided_by && row.status !== "pending" ? ` · by ${row.decided_by.split("|")[1] || "an admin"}` : "";
+  const by = row.decided_by === "auto" ? " automatically" : row.decided_by && row.status !== "pending" ? " · by staff" : "";
   return {
     embeds: [{
       title: `🏆 ${row.name}`.slice(0, 256),

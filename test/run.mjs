@@ -34,7 +34,7 @@ async function send(body, { sig = true } = {}) {
 const cmd = (name, options = [], { user = "1001", perms = ADMIN, guild = GUILD } = {}) =>
   send({ type: 2, token: "t", guild_id: guild, member: { permissions: perms, user: { id: user, username: "u" + user } }, data: { name, options } });
 const press = (custom_id, { user = "1001", perms = ADMIN } = {}) =>
-  send({ type: 3, token: "t", guild_id: GUILD, member: { permissions: perms, user: { id: user, username: "u" + user, global_name: "Liam" } }, data: { custom_id } });
+  send({ type: 3, token: "t", guild_id: GUILD, member: { permissions: perms, user: { id: user, username: "u" + user, global_name: "Admin" } }, data: { custom_id } });
 const text = (r) => JSON.stringify(r.data || r);
 const o = (name, value, type = 3) => ({ name, value, type });
 
