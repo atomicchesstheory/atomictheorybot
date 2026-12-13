@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS payouts (
   players     INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL,
   decided_by  TEXT,
-  decided_at  INTEGER
+  decided_at  INTEGER,
+  basis       TEXT,                  -- where the prize amounts came from
+  batch       TEXT                   -- 'backfill' for past tournaments imported by /backfill
 );
 
 -- prizes won by players who weren't linked yet; paid out when they get linked
@@ -59,11 +61,9 @@ CREATE TABLE IF NOT EXISTS daily (
   streak     INTEGER NOT NULL DEFAULT 0
 );
 
--- game counters used to award Electrons for games played
+-- Electrons earned from site games today (for the daily cap)
 CREATE TABLE IF NOT EXISTS activity (
   lichess    TEXT PRIMARY KEY,
-  li_games   INTEGER,
-  site_games INTEGER,
   day        TEXT,
   earned     INTEGER NOT NULL DEFAULT 0
 );

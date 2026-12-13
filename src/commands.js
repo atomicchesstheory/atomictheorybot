@@ -32,12 +32,13 @@ export const COMMANDS = [
       { type: 3, name: "reason", description: "Shown in the log", required: false }] },
   { name: "payout", description: "Preview the payout for a tournament (Lichess or atomicchesstheory.com link)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [{ type: 3, name: "link", description: "Tournament link", required: true }] },
+  { name: "backfill", description: "Convert every past TC tournament into Protons (one summary to approve)", default_member_permissions: ADMIN, ...GUILD_ONLY },
   { name: "config", description: "Bot settings", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [
       { type: 1, name: "show", description: "Show the current settings" },
       { type: 1, name: "channel", description: "Where tournament results and payouts are posted",
         options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
-      { type: 1, name: "prizes", description: "Protons per place, e.g. 100,60,40,15x7",
+      { type: 1, name: "prizes", description: "Fallback Protons per place when a tournament lists no TC prizes",
         options: [{ type: 3, name: "places", description: "Comma list; 15x7 means 15 for the next 7 places", required: true },
           { type: 4, name: "participation", description: "Protons for everyone else who played a game", required: false, min_value: 0 }] },
       { type: 1, name: "mode", description: "Ask for approval before paying, or pay automatically",
@@ -47,12 +48,15 @@ export const COMMANDS = [
         options: [
           { type: 4, name: "daily", description: "Electrons per /daily", required: false, min_value: 0 },
           { type: 4, name: "streak_bonus", description: "Bonus every 7th day in a row", required: false, min_value: 0 },
-          { type: 4, name: "per_game", description: "Electrons per game played (Lichess atomic + site)", required: false, min_value: 0 },
+          { type: 4, name: "win", description: "Electrons for a win on atomicchesstheory.com", required: false, min_value: 0 },
+          { type: 4, name: "draw", description: "Electrons for a draw", required: false, min_value: 0 },
+          { type: 4, name: "loss", description: "Electrons for a loss", required: false, min_value: 0 },
           { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 }] },
       { type: 1, name: "sources", description: "Which tournaments are tracked",
         options: [
           { type: 5, name: "lichess", description: "Lichess team tournaments", required: false },
           { type: 5, name: "site", description: "atomicchesstheory.com tournaments", required: false },
+          { type: 5, name: "only_tc", description: "Only pay tournaments that list TC prizes (default on)", required: false },
           { type: 4, name: "min_players", description: "Ignore tournaments with fewer players", required: false, min_value: 1 }] },
     ] },
 ];

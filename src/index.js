@@ -4,11 +4,16 @@
 
 import { verifyRequest, json } from "./discord.js";
 import { handleInteraction } from "./handlers.js";
-import { scan } from "./payouts.js";
+import { scan, leaderboardData } from "./payouts.js";
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/leaderboard") {
+      // public, read-only: used by the leaderboard tabs on atomicchesstheory.com
+      return new Response(JSON.stringify(await leaderboardData(env)), { headers: {
+        "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+    }
     if (request.method === "GET") return new Response("Atomic Theory bot is running ⚛", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     if (request.method !== "POST" || url.pathname !== "/") return new Response("Not found", { status: 404 });
     const body = await verifyRequest(request, env.PUBLIC_KEY);

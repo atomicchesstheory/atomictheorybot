@@ -2,18 +2,27 @@
 
 export const DEFAULTS = {
   channel: "",
-  prizes: "100,60,40,15x7",
-  participation: "5",
+  // Protons come from the "1st: 15 TC" lines in each tournament description (1 TC = 1 p⁺).
+  // `prizes` is only the fallback: Lichess swiss events (their API leaves the description
+  // out) and /payout on a tournament that lists no TC prizes.
+  prizes: "15,12,10,8,6,5,4,3,2,1",
+  participation: "0",
+  only_tc: "1",          // automatic tracking only pays tournaments that list TC prizes
   mode: "approve",
-  daily: "10",
-  streak_bonus: "50",
-  per_game: "1",
-  game_cap: "20",
-  min_players: "4",
+  daily: "5",
+  streak_bonus: "0",
+  win: "3",              // Electrons per atomicchesstheory.com game
+  draw: "2",
+  loss: "1",
+  game_cap: "15",        // most Electrons from site games per day
+  min_players: "2",
   src_lichess: "1",
   src_site: "1",
   installed_at: "",
   commands_hash: "",
+  games_since: "",       // ISO time the game scan has covered up to
+  games_seen: "{}",      // recently credited game ids, so no game counts twice
+  backfill: "",          // "" | scanning | review | paying
 };
 
 export const CURRENCIES = ["protons", "electrons"];

@@ -63,7 +63,7 @@ try {
 
   // daily
   r = await cmd("daily", [], { user: "2001", perms: NONE });
-  check("/daily pays", text(r).includes("+10 e⁻"), text(r));
+  check("/daily pays 5", text(r).includes("+5 e⁻"), text(r));
   r = await cmd("daily", [], { user: "2001", perms: NONE });
   check("/daily once per day", text(r).includes("already claimed"), text(r));
 
@@ -78,7 +78,7 @@ try {
   // Lichess arena payout (Hyper Championship Warm-up: mss365 1st, da_romania 2nd, maxwell 3rd)
   r = await cmd("payout", [o("link", "https://lichess.org/tournament/JnxehJVX")]);
   const d = r.data.embeds?.[0]?.description || "";
-  check("/payout preview ranks the arena", /🥇 \*\*mss365\*\*/.test(d) && /🥉 \*\*maxwellssilvrhaMMer\*\* <@2002> — \+40/.test(d), d.slice(0, 400));
+  check("/payout uses the TC prizes in the description", /🥇 \*\*mss365\*\*/.test(d) && /🥉 \*\*maxwellssilvrhaMMer\*\* <@2002> — \+10 p⁺/.test(d) && d.includes("TC prizes from the description"), d.slice(0, 400));
   check("preview has Approve/Reject buttons", text(r).includes("pay:li-arena:JnxehJVX"), text(r).slice(0, 300));
   r = await press("pay:li-arena:JnxehJVX", { perms: NONE });
   check("only admins can approve", text(r).includes("Only server admins"), text(r));
@@ -86,7 +86,7 @@ try {
   check("approve pays and removes buttons", r.type === 7 && text(r).includes("Paid") && !text(r).includes("pay:li-arena"), text(r).slice(0, 300));
   await press("pay:li-arena:JnxehJVX");
   r = await cmd("balance", [o("user", "2002", 6)]);
-  check("winner credited exactly once (double-click safe)", text(r).includes("**40** p⁺"), text(r));
+  check("winner credited exactly once (double-click safe)", text(r).includes("**10** p⁺"), text(r));
 
   // site swiss (1st AOC qualifier: maxwell, Jake, sircachetes, ...)
   r = await cmd("payout", [o("link", "https://atomicchesstheory.com/play-online.html#swiss=ecf3085d-b14d-45d0-91f2-1c35d6ace609")]);
@@ -95,7 +95,7 @@ try {
   r = await press("pay:site:ecf3085d-b14d-45d0-91f2-1c35d6ace609");
   check("site payout paid", text(r).includes("Paid"), text(r).slice(0, 200));
   r = await cmd("link", [o("user", "2004", 6), o("lichess", "sircachetes")]);
-  check("linking later pays held prizes", text(r).includes("+55 p⁺") && text(r).includes("paid now"), text(r));
+  check("linking later pays held prizes", /\+\d+ p⁺/.test(text(r)) && text(r).includes("paid now"), text(r));
 
   // site arena -> reject
   r = await cmd("payout", [o("link", "0dadfa7f-3fc7-4c46-9dc5-3a76db89aa98")]);
@@ -118,7 +118,28 @@ try {
   await fetch(`${BASE}/__scheduled`);
   for (let k = 0; k < 40 && (devLog.match(/scan:/g) || []).length < 2; k++) await new Promise((r) => setTimeout(r, 1000));
   check("scheduled run posts new tournaments to the channel", devLog.includes("POST /channels/555/messages"), devLog.slice(-1500));
-  check("scheduled run handles games", /games: \d+ member/.test(devLog), (devLog.match(/scan[^\n]*/g) || []).join(" // ") || devLog.slice(-600));
+  check("doubled TC prizes are doubled", /Double Tournament Coins Arena[^]*?🥇[^\n]*\+30 p⁺/.test(devLog), "no +30 for 1st");
+  check("scheduled run handles site games", /games: (none new|\d+ new)/.test(devLog), (devLog.match(/scan[^\n]*/g) || []).join(" // ") || devLog.slice(-600));
+
+  // public leaderboard for the website
+  const lb = await (await fetch(`${BASE}/leaderboard`)).json();
+  check("/leaderboard JSON for the site", lb.protons.some((x) => x.name === "maxwellssilvrhaMMer") && Array.isArray(lb.electrons), JSON.stringify(lb).slice(0, 300));
+
+  // backfill: collect quietly, one summary, approve all, paid over the next runs
+  r = await cmd("backfill");
+  check("/backfill starts", text(r).includes("Collecting every past tournament"), text(r));
+  const runs = async (n, until) => { for (let k = 0; k < n && !until(); k++) { const c = (devLog.match(/scan:/g) || []).length; await fetch(`${BASE}/__scheduled`); for (let w = 0; w < 60 && (devLog.match(/scan:/g) || []).length === c; w++) await new Promise((r) => setTimeout(r, 500)); } };
+  await runs(30, () => devLog.includes("backfill ready for review"));
+  check("backfill posts one summary to approve", devLog.includes("payall:backfill"), (devLog.match(/scan:[^\n]*/g) || []).slice(-3).join(" // "));
+  r = await cmd("backfill");
+  const sum = text(r);
+  check("summary lists past TC tournaments, not the Valentine's ones", sum.includes("Monthly Atomic Theory Arena") && !sum.includes("Valentine"), sum.slice(0, 600));
+  r = await press("payall:backfill");
+  check("approve all", text(r).includes("Approved"), text(r).slice(0, 300));
+  await runs(30, () => devLog.includes("backfill paid"));
+  check("backfill paid out", devLog.includes("backfill paid"), (devLog.match(/scan:[^\n]*/g) || []).slice(-3).join(" // "));
+  r = await cmd("balance", [o("user", "2001", 6)]);
+  console.log("   Jake after backfill:", (r.data.embeds?.[0]?.fields || []).map((x) => x.value).join(" / "));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

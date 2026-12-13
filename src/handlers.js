@@ -3,7 +3,7 @@
 import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
 import { getSettings, setSetting, parsePrizes, creditStmts, getBalance, fmt, SYM, NAME, utcDay } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
-import { createPayout, executePayout, rejectPayout, payoutMessage, claimHeld, getPayout, esc } from "./payouts.js";
+import { createPayout, executePayout, rejectPayout, payoutMessage, claimHeld, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
   const p = BigInt((i.member && i.member.permissions) || 0);
@@ -12,7 +12,7 @@ const isAdmin = (i) => {
 const caller = (i) => (i.member && i.member.user) || i.user;
 const callerTag = (i) => { const u = caller(i); return `${u.id}|${u.global_name || u.username}`; };
 const opts = (list) => Object.fromEntries((list || []).filter((o) => o.type !== 1 && o.type !== 2).map((o) => [o.name, o.value]));
-const ADMIN_ONLY = new Set(["link", "unlink", "links", "give", "take", "payout", "config"]);
+const ADMIN_ONLY = new Set(["link", "unlink", "links", "give", "take", "payout", "config", "backfill"]);
 
 // Long-running work: acknowledge now, finish in the background (Discord allows 3s for the first reply).
 function deferred(i, env, ctx, work, ephemeral = false) {
@@ -136,9 +136,19 @@ const COMMANDS = {
       const s = await getSettings(env);
       const t = await loadTournament(env, ref);
       if (!t.finished) return { content: `**${esc(t.name)}** hasn't finished yet.` };
-      const { row } = await createPayout(env, s, t, { manual: true });
+      const row = await createPayout(env, s, t, { manual: true });
       return payoutMessage(row);
     });
+  },
+
+  async backfill(i, env) {
+    const s = await getSettings(env);
+    if (!s.channel) return reply("Set a results channel first with /config channel — the summary is posted there.", true);
+    if (s.backfill === "scanning") return reply("Already collecting past tournaments — the summary will be posted in <#" + s.channel + "> when it's ready.", true);
+    if (s.backfill === "review") return reply({ content: "Past tournaments are ready to approve:", ...(await backfillSummary(env)) });
+    if (s.backfill === "paying") return reply("Past tournaments are being paid out right now (a few every 10 minutes).", true);
+    await setSetting(env, "backfill", "scanning");
+    return reply(`Collecting every past tournament with TC prizes (Lichess team + atomicchesstheory.com). This takes a few runs of 10 minutes; nothing is paid until you press **Approve all** on the summary in <#${s.channel}>.`);
   },
 
   async config(i, env) {
@@ -157,7 +167,7 @@ const COMMANDS = {
       return reply(o.mode === "auto" ? "Payouts now happen automatically when a tournament ends." : "Each payout now waits for an admin to press **Approve & pay**.", true);
     }
     if (sub.name === "electrons" || sub.name === "sources") {
-      const map = { lichess: "src_lichess", site: "src_site" };
+      const map = { lichess: "src_lichess", site: "src_site", only_tc: "only_tc" };
       for (const [k, v] of Object.entries(o)) await setSetting(env, map[k] || k, typeof v === "boolean" ? (v ? "1" : "0") : v);
     }
     return reply(settingsText(await getSettings(env)), true);
@@ -180,9 +190,10 @@ function settingsText(s) {
     "**Atomic Theory bot settings**",
     `Results channel: ${s.channel ? `<#${s.channel}>` : "*not set — use /config channel*"}`,
     `Payout mode: **${s.mode}**`,
-    `Prizes (p⁺): ${summarizePrizes(parsePrizes(s.prizes))} · played but unplaced: ${s.participation}`,
+    `Default prize table (p⁺): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,
-    `Electrons: /daily ${s.daily} (+${s.streak_bonus} every 7th day in a row) · ${s.per_game} per game, up to ${s.game_cap}/day`,
+    `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day`,
+    `Tournaments: ${s.only_tc === "1" ? "only ones with TC prizes in the description (1 TC = 1 p⁺)" : "all (TC prizes when listed, otherwise the default table)"}`,
     s.installed_at ? `Tracking tournaments that ended after <t:${Math.floor(Number(s.installed_at) / 1000)}:f>` : "",
   ].filter(Boolean).join("\n");
 }
@@ -205,6 +216,16 @@ async function button(i, env) {
   const [action, ...rest] = i.data.custom_id.split(":");
   const id = rest.join(":");
   if (!isAdmin(i)) return reply("Only server admins can approve payouts.", true);
+  if (action === "payall" || action === "rejall") {
+    const s = await getSettings(env);
+    if (s.backfill === "review") {
+      const pay = action === "payall";
+      await env.DB.prepare(`UPDATE payouts SET status = ?, decided_by = ?, decided_at = ? WHERE batch = 'backfill' AND status = 'pending'`)
+        .bind(pay ? "approved" : "rejected", callerTag(i), Date.now()).run();
+      await setSetting(env, "backfill", pay ? "paying" : "");
+    }
+    return { type: RESPONSE.UPDATE, data: await backfillSummary(env) };
+  }
   const fn = action === "pay" ? executePayout : action === "rej" ? rejectPayout : null;
   if (!fn) return reply("Unknown button.", true);
   const row = await fn(env, id, callerTag(i));

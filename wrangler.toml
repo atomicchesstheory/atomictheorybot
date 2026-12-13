@@ -9,13 +9,13 @@ crons = ["*/10 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "atomictheorybot"
-database_id = "REPLACE_WITH_D1_ID"   # from: npx wrangler d1 create atomictheorybot
+database_id = "31e92ab1-ee95-4c38-ae48-1fd64e942ef3"
 
 # Public values only. The bot token is a secret: npx wrangler secret put DISCORD_TOKEN
 [vars]
 APP_ID = "1581486643632803903"
 PUBLIC_KEY = "58ce1f6621dd8e57aa14a8efc61e6547f028364ab1296eebadca69d05301711f"
-GUILD_ID = ""                        # your server ID: the bot ignores every other server
+GUILD_ID = "1456751901873013029"     # Atomic Theory server: the bot ignores every other server
 LICHESS_TEAM = "atomic-theory"
 SITE_URL = "https://atomicchesstheory.com"
 SUPABASE_URL = "https://bgztaonopzglyguqyzje.supabase.co"
