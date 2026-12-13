@@ -46,7 +46,8 @@ async function lichessArena(id) {
   const t = await liJson(`/api/tournament/${id}`);
   const finished = !!t.isFinished || t.status === 30;
   const base = { key: `li-arena:${id}`, name: t.fullName || id, url: `${LI}/tournament/${id}`, finished,
-    finishedAt: typeof t.finishesAt === "number" ? t.finishesAt : t.finishesAt ? Date.parse(t.finishesAt) : null, where: "Lichess arena",
+    finishedAt: typeof t.finishesAt === "number" ? t.finishesAt : t.finishesAt ? Date.parse(t.finishesAt)
+      : t.startsAt ? Date.parse(t.startsAt) + (t.minutes || 0) * 60e3 : null, where: "Lichess arena",
     description: t.description || "" };
   if (!finished) return { ...base, players: [] };
   const rows = await liNdjson(`/api/tournament/${id}/results?sheet=true`);

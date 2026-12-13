@@ -20,7 +20,7 @@ export const DEFAULTS = {
   chat_cursors: "{}",
   titles_on: "1",
   titles_protons: "10:Wooden Proton,50:Bronze Proton,100:Silver Proton,250:Gold Proton,500:Platinum Proton,1000:Diamond Proton",
-  titles_electrons: "25:Wooden Electron,100:Bronze Electron,250:Silver Electron,500:Gold Electron,1000:Platinum Electron,2500:Diamond Electron",    // last message read in each channel
+  titles_electrons: "125:Wooden Electron,500:Bronze Electron,1250:Silver Electron,2500:Gold Electron,5000:Platinum Electron,12500:Diamond Electron",    // last message read in each channel
   min_players: "2",
   src_lichess: "1",
   src_site: "1",
