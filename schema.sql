@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS links (
   discord_id TEXT PRIMARY KEY,
   lichess    TEXT NOT NULL UNIQUE,   -- lowercase id
   display    TEXT NOT NULL,          -- proper-case username
-  linked_at  INTEGER NOT NULL
+  linked_at  INTEGER NOT NULL,
+  discord_name TEXT                  -- name shown in /links (no @mentions)
 );
 
 -- coins per Lichess account (lowercase name); "d:<discordId>" = a Discord member who

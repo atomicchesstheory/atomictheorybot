@@ -111,9 +111,12 @@ const COMMANDS = {
       const other = await env.DB.prepare("SELECT discord_id FROM links WHERE lichess = ?").bind(u.id).first();
       if (other && other.discord_id !== o.user) return { content: `**${esc(u.username)}** is already linked to <@${other.discord_id}>. /unlink them first.` };
       const before = await getBalance(env, "d:" + o.user);
+      const du = (i.data.resolved && i.data.resolved.users && i.data.resolved.users[o.user]) || {};
+      const dm = (i.data.resolved && i.data.resolved.members && i.data.resolved.members[o.user]) || {};
+      const dname = dm.nick || du.global_name || du.username || null;
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO links (discord_id, lichess, display, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET lichess = excluded.lichess, display = excluded.display, linked_at = excluded.linked_at")
-          .bind(o.user, u.id, u.username, Date.now()),
+        env.DB.prepare("INSERT INTO links (discord_id, lichess, display, linked_at, discord_name) VALUES (?, ?, ?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET lichess = excluded.lichess, display = excluded.display, linked_at = excluded.linked_at, discord_name = COALESCE(excluded.discord_name, links.discord_name)")
+          .bind(o.user, u.id, u.username, Date.now(), dname),
         ...mergeStmts(env, "d:" + o.user, u.id, u.username),
       ]);
       const fl = await applyFloorStmts(env, o.user, u.id, u.username);
@@ -133,11 +136,13 @@ const COMMANDS = {
   },
 
   async links(i, env) {
-    const { results } = await env.DB.prepare("SELECT discord_id, display FROM links ORDER BY display COLLATE NOCASE").all();
-    const lines = results.map((r) => `<@${r.discord_id}> → ${esc(r.display)}`);
-    const { results: wait } = await env.DB.prepare("SELECT discord_id, protons, electrons FROM floors WHERE applied_at IS NULL ORDER BY protons DESC, electrons DESC").all();
+    // plain names, no @mentions, so nobody gets highlighted or pinged
+    const { results } = await env.DB.prepare(`SELECT l.discord_id, l.display, COALESCE(l.discord_name, f.name) AS dname FROM links l
+      LEFT JOIN floors f ON f.discord_id = l.discord_id ORDER BY l.display COLLATE NOCASE`).all();
+    const lines = results.map((r) => `${esc(r.dname || "member " + r.discord_id)} → **${esc(r.display)}**`);
+    const { results: wait } = await env.DB.prepare("SELECT discord_id, name, protons, electrons FROM floors WHERE applied_at IS NULL ORDER BY protons DESC, electrons DESC").all();
     let text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
-    if (wait.length) text += `\n\n**Not linked yet: old TC/SC waiting (${wait.length})**\n` + wait.map((w) => `<@${w.discord_id}> ${w.protons} TC / ${w.electrons} SC`).join("\n");
+    if (wait.length) text += `\n\n**Not linked yet: old TC/SC waiting (${wait.length})**\n` + wait.map((w) => `${esc(w.name || "member " + w.discord_id)} · ${w.protons} TC / ${w.electrons} SC`).join("\n");
     return reply(text.slice(0, 1990), true);
   },
 
