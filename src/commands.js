@@ -6,7 +6,7 @@ const GUILD_ONLY = { contexts: [0] };
 
 const currency = (required) => ({
   type: 3, name: "currency", description: "Protons or Electrons", required,
-  choices: [{ name: "Protons (p⁺)", value: "protons" }, { name: "Electrons (e⁻)", value: "electrons" }],
+  choices: [{ name: "Protons", value: "protons" }, { name: "Electrons", value: "electrons" }],
 });
 const user = (description, required = true) => ({ type: 6, name: "user", description, required });
 const lichess = (description) => ({ type: 3, name: "lichess", description, required: false });

@@ -40,6 +40,9 @@ export async function getSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all();
   const s = { ...DEFAULTS };
   for (const r of results) s[r.key] = r.value;
+  // custom atom emojis (uploaded by the bot as app emojis) replace the p⁺ / e⁻ text
+  if (s.emoji_protons) SYM.protons = s.emoji_protons;
+  if (s.emoji_electrons) SYM.electrons = s.emoji_electrons;
   return s;
 }
 

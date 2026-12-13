@@ -7,7 +7,7 @@
 
 import { api } from "./discord.js";
 import { COMMANDS, commandsHash } from "./commands.js";
-import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay } from "./db.js";
+import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay, SYM } from "./db.js";
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
 import { laddersOf, titleFor } from "./titles.js";
 
@@ -52,7 +52,7 @@ const STATUS = {
 export function payoutMessage(row) {
   const lines = typeof row.lines === "string" ? JSON.parse(row.lines) : row.lines;
   const top = lines.slice(0, 20).map((l) =>
-    `${MEDAL[l.rank - 1] || `\`${String(l.rank).padStart(2)}.\``} **${esc(l.name)}**${l.discord_id ? ` <@${l.discord_id}>` : ""} — +${l.amount} p⁺`);
+    `${MEDAL[l.rank - 1] || `\`${String(l.rank).padStart(2)}.\``} **${esc(l.name)}**${l.discord_id ? ` <@${l.discord_id}>` : ""} — +${l.amount} ${SYM.protons}`);
   const rest = lines.slice(20);
   if (rest.length) top.push(`…and ${rest.length} more player${rest.length > 1 ? "s" : ""}`);
   const total = lines.reduce((a, l) => a + l.amount, 0);
@@ -67,7 +67,7 @@ export function payoutMessage(row) {
       url: row.url,
       color: st.color,
       description: (top.join("\n") + (notes.length ? "\n\n" + notes.map((n) => `-# ${n}`).join("\n") : "")).slice(0, 4000),
-      fields: [{ name: "Players", value: String(row.players), inline: true }, { name: "Total", value: `${total.toLocaleString("en-US")} p⁺`, inline: true }],
+      fields: [{ name: "Players", value: String(row.players), inline: true }, { name: "Total", value: `${total.toLocaleString("en-US")} ${SYM.protons}`, inline: true }],
       footer: { text: st.text + by },
     }],
     components: row.status === "pending" && lines.length ? [{ type: 1, components: [
@@ -122,14 +122,14 @@ export async function backfillSummary(env) {
   const total = pend.reduce((a, r) => a + JSON.parse(r.lines).reduce((x, l) => x + l.amount, 0), 0);
   const people = new Set(pend.flatMap((r) => JSON.parse(r.lines).map((l) => l.lichess)));
   const state = pend.some((r) => r.status === "pending") ? "pending" : pend.some((r) => r.status === "approved") ? "approved" : "paid";
-  const list = pend.map((r) => `• [${esc(r.name)}](${r.url}) — ${JSON.parse(r.lines).reduce((x, l) => x + l.amount, 0)} p⁺`);
+  const list = pend.map((r) => `• [${esc(r.name)}](${r.url}) — ${JSON.parse(r.lines).reduce((x, l) => x + l.amount, 0)} ${SYM.protons}`);
   const skipped = results.length - pend.length;
   const desc = [
-    `Converting every past TC tournament into **Protons** (1 TC = 1 p⁺).`,
+    `Converting every past TC tournament into **Protons** (1 TC = 1 ${SYM.protons}).`,
     "",
     list.join("\n").slice(0, 3300),
     "",
-    `**${pend.length} tournaments · ${total.toLocaleString("en-US")} p⁺ to ${people.size} players.**${skipped ? ` ${skipped} other tournaments had no TC prizes and are left out.` : ""}`,
+    `**${pend.length} tournaments · ${total.toLocaleString("en-US")} ${SYM.protons} to ${people.size} players.**${skipped ? ` ${skipped} other tournaments had no TC prizes and are left out.` : ""}`,
     "-# Protons go to each player's Lichess account, linked in Discord or not. You can check any single tournament with /payout first.",
   ].join("\n");
   return {
@@ -173,6 +173,7 @@ export async function scan(env, { forceGames = false } = {}) {
   const s = await getSettings(env);
   const log = [];
   try { if (await ensureCommands(env, s)) log.push("registered commands"); } catch (e) { log.push("command registration failed: " + e.message); }
+  try { const e = await ensureEmojis(env, s); if (e) log.push(e); } catch (e) { log.push("emoji upload failed: " + e.message); }
   if (!s.installed_at) {
     // first run: start the clock now (past tournaments come in through /backfill instead)
     await setSetting(env, "installed_at", Date.now());
@@ -322,4 +323,31 @@ export async function historyData(env, name) {
     protons: prot.results.map((r) => ({ amount: r.amount, reason: r.reason, url: r.url || null, at: r.finished_at || r.at })),
     electrons: Object.fromEntries(elec.results.map((r) => [r.src, r.amount])),
   };
+}
+
+// Upload the proton/electron atom icons (from the website) as the bot's own app emojis,
+// usable in every server without taking server emoji slots. Runs once; ids kept in settings.
+const EMOJI_FILES = { protons: ["proton", "/assets/proton.png"], electrons: ["electron", "/assets/electron.png"] };
+async function ensureEmojis(env, s) {
+  if (!env.DISCORD_TOKEN || env.DRY_RUN) return "";
+  const todo = Object.keys(EMOJI_FILES).filter((c) => !s["emoji_" + c]);
+  if (!todo.length) return "";
+  const existing = await api(env, "GET", `/applications/${env.APP_ID}/emojis`);
+  const done = [];
+  for (const c of todo) {
+    const [name, path] = EMOJI_FILES[c];
+    let e = (existing.items || []).find((x) => x.name === name);
+    if (!e) {
+      const r = await fetch(env.SITE_URL + path);
+      if (!r.ok) throw new Error(`${path} -> ${r.status}`);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      let bin = ""; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      e = await api(env, "POST", `/applications/${env.APP_ID}/emojis`, { name, image: "data:image/png;base64," + btoa(bin) });
+    }
+    const tag = `<:${name}:${e.id}>`;
+    await setSetting(env, "emoji_" + c, tag);
+    SYM[c] = tag;
+    done.push(tag);
+  }
+  return "emojis: " + done.join(" ");
 }

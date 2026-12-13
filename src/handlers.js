@@ -29,6 +29,7 @@ function deferred(i, env, ctx, work, ephemeral = false) {
 
 export async function handleInteraction(i, env, ctx) {
   if (i.type === 1) return { type: RESPONSE.PONG };
+  await getSettings(env); // loads the currency emojis
   const guilds = String(env.GUILD_ID || "").split(",").map((g) => g.trim()).filter(Boolean);
   if (guilds.length && !guilds.includes(i.guild_id)) return reply("This bot only works in the Atomic Theory server.", true);
   if (!i.guild_id) return reply("Use me inside the server.", true);
@@ -60,7 +61,7 @@ const COMMANDS = {
     const head = isDiscordAcct(who.acct)
       ? `<@${who.discordId}> · *no Lichess account linked yet* — an admin can /link them` + (await (async () => {
           const f = await env.DB.prepare("SELECT protons, electrons FROM floors WHERE discord_id = ? AND applied_at IS NULL").bind(who.discordId).first();
-          return f && (f.protons || f.electrons) ? `\n⏳ Old balance waiting: **${f.protons}** p⁺ · **${f.electrons}** e⁻ (added when linked)` : "";
+          return f && (f.protons || f.electrons) ? `\n⏳ Old balance waiting: **${f.protons}** ${SYM.protons} · **${f.electrons}** ${SYM.electrons} (added when linked)` : "";
         })())
       : `**[${esc(b.display || who.display)}](https://lichess.org/@/${b.display || who.display})**${who.discordId ? ` · <@${who.discordId}>` : ""}`;
     return reply({ embeds: [{
@@ -103,7 +104,7 @@ const COMMANDS = {
       ...creditMany(env, [{ acct: a.acct, display: a.display, currency: "electrons", amount, reason: bonus ? `daily + ${streak}-day streak bonus` : "daily", ref: "daily:" + today }]),
     ]);
     const b = await getBalance(env, a.acct);
-    return reply(`⚡ +${amount} e⁻${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`
+    return reply(`⚡ +${amount} ${SYM.electrons}${bonus ? ` (includes a **${streak}-day streak** bonus!)` : ""} · streak ${streak} 🔥 · you now have ${fmt(b.electrons, "electrons")}`
       + (a.linked ? "" : "\n-# Ask an admin to link your Lichess account so these join the coins you earn from games and tournaments."));
   },
 
@@ -124,7 +125,7 @@ const COMMANDS = {
       if (fl.stmts.length) await env.DB.batch(fl.stmts);
       const b = await getBalance(env, u.id);
       let moved = before.protons || before.electrons ? ` Their Discord coins were added to it.` : "";
-      if (fl.added && (fl.added.protons || fl.added.electrons)) moved += ` Topped up to their old balance (${fl.added.floor.protons} TC / ${fl.added.floor.electrons} SC): ${[fl.added.protons && `+${fl.added.protons} p⁺`, fl.added.electrons && `+${fl.added.electrons} e⁻`].filter(Boolean).join(", ")}.`;
+      if (fl.added && (fl.added.protons || fl.added.electrons)) moved += ` Topped up to their old balance (${fl.added.floor.protons} TC / ${fl.added.floor.electrons} SC): ${[fl.added.protons && `+${fl.added.protons} ${SYM.protons}`, fl.added.electrons && `+${fl.added.electrons} ${SYM.electrons}`].filter(Boolean).join(", ")}.`;
       else if (fl.added) moved += ` Already at or above their old balance (${fl.added.floor.protons} TC / ${fl.added.floor.electrons} SC).`;
       return { content: `🔗 <@${o.user}> is now linked to [${esc(u.username)}](https://lichess.org/@/${u.username}) — ${fmt(b.protons, "protons")} · ${fmt(b.electrons, "electrons")}.${moved}` };
     });
@@ -179,7 +180,7 @@ const COMMANDS = {
       const list = parsePrizes(o.places);
       await setSetting(env, "prizes", o.places.replace(/\s+/g, ""));
       if (o.participation != null) await setSetting(env, "participation", o.participation);
-      return reply(`Prizes set: ${summarizePrizes(list)} · everyone else who played: ${o.participation ?? s.participation} p⁺`, true);
+      return reply(`Prizes set: ${summarizePrizes(list)} · everyone else who played: ${o.participation ?? s.participation} ${SYM.protons}`, true);
     }
     if (sub.name === "mode") {
       await setSetting(env, "mode", o.mode);
@@ -216,10 +217,10 @@ function settingsText(s) {
     "**Atomic Theory bot settings**",
     `Results channel: ${s.channel ? `<#${s.channel}>` : "*not set — use /config channel*"}`,
     `Payout mode: **${s.mode}**`,
-    `Default prize table (p⁺): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
+    `Default prize table (${SYM.protons}): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,
     `Electrons: /daily ${s.daily}${Number(s.streak_bonus) ? ` (+${s.streak_bonus} every 7th day in a row)` : ""} · atomicchesstheory.com games: win ${s.win}, draw ${s.draw}, loss ${s.loss}, up to ${s.game_cap}/day · ${Number(s.chat_per) ? `1 per ${s.chat_per} Discord messages${Number(s.chat_cap) ? ` (up to ${s.chat_cap}/day)` : ""}` : "chat: off"}`,
-    `Tournaments: ${s.only_tc === "1" ? "only ones with TC prizes in the description (1 TC = 1 p⁺)" : "all (TC prizes when listed, otherwise the default table)"}`,
+    `Tournaments: ${s.only_tc === "1" ? `only ones with TC prizes in the description (1 TC = 1 ${SYM.protons})` : "all (TC prizes when listed, otherwise the default table)"}`,
     `Titles: ${s.titles_on === "1" ? "on" : "off"} · Protons ${parseLadder(s.titles_protons).map((t) => `${t.at} ${t.name}`).join(", ")} · Electrons ${parseLadder(s.titles_electrons).map((t) => `${t.at} ${t.name}`).join(", ")}`,
     s.installed_at ? `Tracking tournaments that ended after <t:${Math.floor(Number(s.installed_at) / 1000)}:f>` : "",
   ].filter(Boolean).join("\n");
