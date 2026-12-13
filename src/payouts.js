@@ -256,13 +256,13 @@ export async function scan(env, { forceGames = false } = {}) {
           ? `⚠️ Held: paying this would print ${(before + total).toLocaleString("en-US")} Protons in ${year}, over the ${cap.toLocaleString("en-US")} yearly limit (${before.toLocaleString("en-US")} printed so far). An admin can still approve it.`
           : `${year}: ${(before + total).toLocaleString("en-US")} / ${cap.toLocaleString("en-US")} Protons printed after this payout.`] : [];
         if (s.mode === "auto" && !over && JSON.parse(row.lines).length) row = (await executePayout(env, row.id, "auto")) || row;
-        if (s.channel) await api(env, "POST", `/channels/${s.channel}/messages`, payoutMessage(row, notes));
+        if (s.channel) await api(env, "POST", `/channels/${s.channel}/messages`, payoutMessage(row, notes)).catch(async (e) => { await setSetting(env, "post_error", String(e.message).slice(0, 500)); throw e; });
       } catch (e) { log.push(`error on ${ref.key}: ${e.message}`); }
     }
   }
 
   // 5. once a day: Electrons summary post
-  try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); }
+  try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); await setSetting(env, "summary_error", String(e.message).slice(0, 500)); }
 
   // 4. Electrons for site games
   if (forceGames || new Date().getUTCMinutes() < 10 || new Date().getUTCMinutes() >= 30 && new Date().getUTCMinutes() < 40) {

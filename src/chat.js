@@ -110,8 +110,7 @@ export async function dailyElectronSummary(env, s, { force = false } = {}) {
     WHERE l.currency = 'electrons' AND l.at >= ? AND l.at < ? AND l.amount > 0
       AND (l.ref LIKE 'games:%' OR l.ref LIKE 'chat:%' OR l.ref LIKE 'daily:%')
     GROUP BY l.acct ORDER BY total DESC LIMIT 25`).bind(from, due).all();
-  await setSetting(env, "summary_last", String(due));
-  if (!results.length) return "summary: nobody earned Electrons";
+  if (!results.length) { await setSetting(env, "summary_last", String(due)); return "summary: nobody earned Electrons"; }
   const { SYM, fmt } = await import("./db.js");
   const sum = results.reduce((a, r) => a + r.total, 0);
   const name = (r) => r.acct.startsWith("d:") ? `<@${r.acct.slice(2)}>` : `**${(r.display || r.acct).replace(/([*_`~|])/g, "\\$1")}**${r.discord_id ? ` <@${r.discord_id}>` : ""}`;
@@ -128,5 +127,6 @@ export async function dailyElectronSummary(env, s, { force = false } = {}) {
       footer: { text: "Earn Electrons by playing on atomicchesstheory.com, chatting here, and /daily" },
     }],
   });
+  await setSetting(env, "summary_last", String(due)); // only once it's actually posted, so a failed post is retried
   return `summary: posted (${results.length} players)`;
 }
