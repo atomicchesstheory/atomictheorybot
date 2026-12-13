@@ -170,3 +170,16 @@ export async function linksByLichess(env, names) {
 }
 
 export const utcDay = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+
+// The Electron "day" runs midnight to midnight US Central (DST-aware): /daily, the daily
+// game/chat limits and the daily summary post all reset together.
+export const TZ = "America/Chicago";
+const DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const TIME_FMT = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+export const dayKey = (t = Date.now()) => DAY_FMT.format(new Date(t)); // "2026-12-13"
+// when the current Central day started (ms)
+export function dayStart(t = Date.now()) {
+  const p = Object.fromEntries(TIME_FMT.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return t - ((Number(p.hour) % 24) * 3600 + Number(p.minute) * 60 + Number(p.second)) * 1000 - (t % 1000);
+}
+export const nextDayStart = (t = Date.now()) => dayStart(dayStart(t) + 30 * 3600e3);

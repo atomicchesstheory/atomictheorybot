@@ -3,7 +3,7 @@
 // channel's new messages every 10 minutes (needs Read Message History) and counts them.
 
 import { api } from "./discord.js";
-import { getSettings, setSetting, creditMany, utcDay } from "./db.js";
+import { getSettings, setSetting, creditMany, utcDay, dayKey, dayStart } from "./db.js";
 
 const MAX_CHANNELS_PER_RUN = 40; // stays inside the free plan's 50 requests per run
 
@@ -54,7 +54,7 @@ export async function creditChat(env, s, counts) {
   const per = Number(s.chat_per) || 10, cap = Number(s.chat_cap) || 0;
   const ids = Object.keys(counts);
   if (!ids.length) return "0 Electrons";
-  const today = utcDay();
+  const today = dayKey();
   const ph = ids.map(() => "?").join(",");
   const [{ results: rows }, { results: links }] = await Promise.all([
     env.DB.prepare(`SELECT * FROM chat WHERE discord_id IN (${ph})`).bind(...ids).all(),
@@ -95,9 +95,7 @@ export async function dailyElectronSummary(env, s, { force = false } = {}) {
   const ch = s.electron_channel;
   if (!ch) return "";
   const now = Date.now();
-  const hour = Number(s.summary_hour ?? 6);
-  const today = new Date(now); today.setUTCHours(hour, 0, 0, 0);
-  const due = today.getTime() <= now ? today.getTime() : today.getTime() - 864e5; // latest summary time that has passed
+  const due = dayStart(now); // the latest Central midnight that has passed
   const last = Number(s.summary_last || 0);
   if (!force && last >= due) return "";
   const from = last || due - 864e5;
@@ -117,7 +115,7 @@ export async function dailyElectronSummary(env, s, { force = false } = {}) {
   const parts = (r) => [r.games && `${r.games} games`, r.chat && `${r.chat} chat`, r.daily && `${r.daily} daily`].filter(Boolean).join(" · ");
   const medal = ["🥇", "🥈", "🥉"];
   const lines = results.map((r, i) => `${medal[i] || "•"} ${name(r)} +${r.total} ${SYM.electrons} *(${parts(r)})*`);
-  const day = new Date(due - 864e5 / 2).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Chicago" });
+  const day = new Date(due - 3600e3).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/Chicago" });
   await api(env, "POST", `/channels/${ch}/messages`, {
     allowed_mentions: { parse: [] },
     embeds: [{

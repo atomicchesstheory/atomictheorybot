@@ -1,7 +1,7 @@
 // Slash command and button handlers.
 
 import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
-import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, acctOfMember, mergeStmts, isDiscordAcct, applyFloorStmts } from "./db.js";
+import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, dayKey, dayStart, nextDayStart, acctOfMember, mergeStmts, isDiscordAcct, applyFloorStmts } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
@@ -83,10 +83,10 @@ const COMMANDS = {
   async daily(i, env) {
     const s = await getSettings(env);
     const me = caller(i);
-    const today = utcDay(), yesterday = utcDay(Date.now() - 864e5);
+    const today = dayKey(), yesterday = dayKey(dayStart() - 1);
     const d = await env.DB.prepare("SELECT * FROM daily WHERE discord_id = ?").bind(me.id).first();
     if (d && d.last_day === today) {
-      const next = new Date(); next.setUTCHours(24, 0, 0, 0);
+      const next = nextDayStart();
       return reply(`You already claimed today's Electrons. Next claim <t:${Math.floor(next / 1000)}:R> · streak ${d.streak} 🔥`, true);
     }
     const streak = d && d.last_day === yesterday ? d.streak + 1 : 1;

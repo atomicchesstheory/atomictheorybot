@@ -7,7 +7,7 @@
 
 import { api } from "./discord.js";
 import { COMMANDS, commandsHash } from "./commands.js";
-import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay, SYM } from "./db.js";
+import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDay, dayKey, SYM } from "./db.js";
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
 import { laddersOf, titleFor } from "./titles.js";
 import { dailyElectronSummary } from "./chat.js";
@@ -294,7 +294,7 @@ export async function awardGames(env, s) {
     await setSetting(env, "games_since", new Date(now).toISOString());
     return "games: none new";
   }
-  const today = utcDay(now);
+  const today = dayKey(now);
   const { results: acts } = await env.DB.prepare("SELECT * FROM activity").all();
   const earned = Object.fromEntries(acts.filter((a) => a.day === today).map((a) => [a.lichess, a.earned]));
   const gain = {}, count = {}, display = {};
