@@ -1,0 +1,65 @@
+// Slash command definitions. The bot registers these itself (on its scheduled run)
+// whenever this list changes, so there's no separate register step.
+
+const ADMIN = "32"; // Manage Server — only people with it see the admin commands
+const GUILD_ONLY = { contexts: [0] };
+
+const currency = (required) => ({
+  type: 3, name: "currency", description: "Protons or Electrons", required,
+  choices: [{ name: "Protons (p⁺)", value: "protons" }, { name: "Electrons (e⁻)", value: "electrons" }],
+});
+const user = (description, required = true) => ({ type: 6, name: "user", description, required });
+
+export const COMMANDS = [
+  { name: "balance", description: "Show your Protons and Electrons (or another member's)", ...GUILD_ONLY,
+    options: [user("Whose balance to show", false)] },
+  { name: "leaderboard", description: "Top Proton or Electron balances", ...GUILD_ONLY,
+    options: [currency(false)] },
+  { name: "daily", description: "Claim your daily Electrons", ...GUILD_ONLY },
+
+  { name: "link", description: "Link a member to their Lichess account", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [user("The Discord member"), { type: 3, name: "lichess", description: "Their Lichess username", required: true }] },
+  { name: "unlink", description: "Remove a member's Lichess link", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [user("The Discord member")] },
+  { name: "links", description: "List every linked account", default_member_permissions: ADMIN, ...GUILD_ONLY },
+  { name: "give", description: "Give a member Protons or Electrons", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [user("Who gets them"), currency(true),
+      { type: 4, name: "amount", description: "How many", required: true, min_value: 1, max_value: 1000000 },
+      { type: 3, name: "reason", description: "Shown in the log", required: false }] },
+  { name: "take", description: "Take Protons or Electrons from a member", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [user("From whom"), currency(true),
+      { type: 4, name: "amount", description: "How many", required: true, min_value: 1, max_value: 1000000 },
+      { type: 3, name: "reason", description: "Shown in the log", required: false }] },
+  { name: "payout", description: "Preview the payout for a tournament (Lichess or atomicchesstheory.com link)", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [{ type: 3, name: "link", description: "Tournament link", required: true }] },
+  { name: "config", description: "Bot settings", default_member_permissions: ADMIN, ...GUILD_ONLY,
+    options: [
+      { type: 1, name: "show", description: "Show the current settings" },
+      { type: 1, name: "channel", description: "Where tournament results and payouts are posted",
+        options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
+      { type: 1, name: "prizes", description: "Protons per place, e.g. 100,60,40,15x7",
+        options: [{ type: 3, name: "places", description: "Comma list; 15x7 means 15 for the next 7 places", required: true },
+          { type: 4, name: "participation", description: "Protons for everyone else who played a game", required: false, min_value: 0 }] },
+      { type: 1, name: "mode", description: "Ask for approval before paying, or pay automatically",
+        options: [{ type: 3, name: "mode", description: "approve or auto", required: true,
+          choices: [{ name: "approve (post a preview with buttons)", value: "approve" }, { name: "auto (pay as soon as it ends)", value: "auto" }] }] },
+      { type: 1, name: "electrons", description: "How Electrons are earned",
+        options: [
+          { type: 4, name: "daily", description: "Electrons per /daily", required: false, min_value: 0 },
+          { type: 4, name: "streak_bonus", description: "Bonus every 7th day in a row", required: false, min_value: 0 },
+          { type: 4, name: "per_game", description: "Electrons per game played (Lichess atomic + site)", required: false, min_value: 0 },
+          { type: 4, name: "game_cap", description: "Most Electrons from games per day", required: false, min_value: 0 }] },
+      { type: 1, name: "sources", description: "Which tournaments are tracked",
+        options: [
+          { type: 5, name: "lichess", description: "Lichess team tournaments", required: false },
+          { type: 5, name: "site", description: "atomicchesstheory.com tournaments", required: false },
+          { type: 4, name: "min_players", description: "Ignore tournaments with fewer players", required: false, min_value: 1 }] },
+    ] },
+];
+
+export function commandsHash() {
+  const s = JSON.stringify(COMMANDS);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return String(h >>> 0);
+}

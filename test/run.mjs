@@ -1,0 +1,129 @@
+// End-to-end test against a local `wrangler dev` (local D1, real Lichess + site data,
+// Discord calls only logged). Usage: npm test
+import { spawn, execSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { writeFileSync, rmSync } from "node:fs";
+
+const PORT = 8799, BASE = `http://127.0.0.1:${PORT}`, GUILD = "111";
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const pubHex = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+writeFileSync(".dev.vars", `PUBLIC_KEY=${pubHex}\nDRY_RUN=1\nGUILD_ID=${GUILD}\n`);
+rmSync(".wrangler/state", { recursive: true, force: true });
+execSync("npx wrangler d1 execute atomictheorybot --local --file=schema.sql", { stdio: "ignore" });
+
+const dev = spawn("npx", ["wrangler", "dev", "--test-scheduled", "--port", String(PORT)], { shell: true });
+let devLog = "";
+dev.stdout.on("data", (d) => (devLog += d));
+dev.stderr.on("data", (d) => (devLog += d));
+for (let k = 0; k < 60; k++) {
+  try { if ((await fetch(BASE)).ok) break; } catch {}
+  await new Promise((r) => setTimeout(r, 1000));
+}
+
+let fails = 0;
+const check = (name, ok, extra = "") => { console.log(`${ok ? "✔" : "✘"} ${name}${ok ? "" : "  " + extra}`); if (!ok) fails++; };
+
+const ADMIN = "32", NONE = "0";
+async function send(body, { sig = true } = {}) {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const raw = JSON.stringify(body);
+  const s = sign(null, Buffer.from(ts + raw), privateKey).toString("hex");
+  const r = await fetch(BASE, { method: "POST", headers: { "Content-Type": "application/json", "x-signature-ed25519": sig ? s : "00".repeat(64), "x-signature-timestamp": ts }, body: raw });
+  return r.status === 200 ? r.json() : { status: r.status };
+}
+const cmd = (name, options = [], { user = "1001", perms = ADMIN, guild = GUILD } = {}) =>
+  send({ type: 2, token: "t", guild_id: guild, member: { permissions: perms, user: { id: user, username: "u" + user } }, data: { name, options } });
+const press = (custom_id, { user = "1001", perms = ADMIN } = {}) =>
+  send({ type: 3, token: "t", guild_id: GUILD, member: { permissions: perms, user: { id: user, username: "u" + user, global_name: "Liam" } }, data: { custom_id } });
+const text = (r) => JSON.stringify(r.data || r);
+const o = (name, value, type = 3) => ({ name, value, type });
+
+try {
+  check("rejects bad signature", (await send({ type: 1 }, { sig: false })).status === 401);
+  check("answers PING", (await send({ type: 1 })).type === 1);
+  check("ignores other servers", text(await cmd("balance", [], { guild: "999" })).includes("only works"));
+
+  // links (A = Jake, B = maxwell)
+  let r = await cmd("link", [o("user", "2001", 6), o("lichess", "jakestatefarm")]);
+  check("/link validates on Lichess and stores proper case", text(r).includes("JakeStateFarm"), text(r));
+  r = await cmd("link", [o("user", "2002", 6), o("lichess", "maxwellssilvrhaMMer")]);
+  check("/link second member", text(r).includes("linked"), text(r));
+  r = await cmd("link", [o("user", "2003", 6), o("lichess", "JakeStateFarm")]);
+  check("/link refuses a Lichess account already taken", text(r).includes("already linked"), text(r));
+  r = await cmd("link", [o("user", "2003", 6), o("lichess", "no_such_user_zzqx9")]);
+  check("/link unknown Lichess name", text(r).includes("no Lichess account"), text(r));
+
+  // admin gate
+  r = await cmd("give", [o("user", "2001", 6), o("currency", "electrons"), o("amount", 50, 4)], { perms: NONE });
+  check("non-admins can't /give", text(r).includes("for server admins"), text(r));
+  r = await cmd("give", [o("user", "2001", 6), o("currency", "electrons"), o("amount", 50, 4), o("reason", "testing")]);
+  check("/give", text(r).includes("now have **50** e⁻"), text(r));
+  r = await cmd("take", [o("user", "2001", 6), o("currency", "electrons"), o("amount", 80, 4)]);
+  check("/take never goes below zero", text(r).includes("Took 50") && text(r).includes("**0** e⁻"), text(r));
+
+  // daily
+  r = await cmd("daily", [], { user: "2001", perms: NONE });
+  check("/daily pays", text(r).includes("+10 e⁻"), text(r));
+  r = await cmd("daily", [], { user: "2001", perms: NONE });
+  check("/daily once per day", text(r).includes("already claimed"), text(r));
+
+  // config
+  r = await cmd("config", [{ type: 1, name: "channel", options: [o("channel", "555", 7)] }]);
+  check("/config channel", text(r).includes("<#555>"), text(r));
+  r = await cmd("config", [{ type: 1, name: "prizes", options: [o("places", "100,60,40,15x7"), o("participation", 5, 4)] }]);
+  check("/config prizes", text(r).includes("4th–10th 15 each"), text(r));
+  r = await cmd("config", [{ type: 1, name: "prizes", options: [o("places", "abc")] }]);
+  check("/config prizes rejects junk", text(r).includes("Couldn't read"), text(r));
+
+  // Lichess arena payout (Hyper Championship Warm-up: mss365 1st, da_romania 2nd, maxwell 3rd)
+  r = await cmd("payout", [o("link", "https://lichess.org/tournament/JnxehJVX")]);
+  const d = r.data.embeds?.[0]?.description || "";
+  check("/payout preview ranks the arena", /🥇 \*\*mss365\*\*/.test(d) && /🥉 \*\*maxwellssilvrhaMMer\*\* <@2002> — \+40/.test(d), d.slice(0, 400));
+  check("preview has Approve/Reject buttons", text(r).includes("pay:li-arena:JnxehJVX"), text(r).slice(0, 300));
+  r = await press("pay:li-arena:JnxehJVX", { perms: NONE });
+  check("only admins can approve", text(r).includes("Only server admins"), text(r));
+  r = await press("pay:li-arena:JnxehJVX");
+  check("approve pays and removes buttons", r.type === 7 && text(r).includes("Paid") && !text(r).includes("pay:li-arena"), text(r).slice(0, 300));
+  await press("pay:li-arena:JnxehJVX");
+  r = await cmd("balance", [o("user", "2002", 6)]);
+  check("winner credited exactly once (double-click safe)", text(r).includes("**40** p⁺"), text(r));
+
+  // site swiss (1st AOC qualifier: maxwell, Jake, sircachetes, ...)
+  r = await cmd("payout", [o("link", "https://atomicchesstheory.com/play-online.html#swiss=ecf3085d-b14d-45d0-91f2-1c35d6ace609")]);
+  const d2 = r.data.embeds?.[0]?.description || "";
+  check("site swiss ranked like the site", /🥇 \*\*maxwellssilvrhaMMer\*\*.*\n🥈 \*\*JakeStateFarm\*\*.*\n🥉 \*\*sircachetes\*\*/.test(d2), d2.slice(0, 500));
+  r = await press("pay:site:ecf3085d-b14d-45d0-91f2-1c35d6ace609");
+  check("site payout paid", text(r).includes("Paid"), text(r).slice(0, 200));
+  r = await cmd("link", [o("user", "2004", 6), o("lichess", "sircachetes")]);
+  check("linking later pays held prizes", text(r).includes("+55 p⁺") && text(r).includes("paid now"), text(r));
+
+  // site arena -> reject
+  r = await cmd("payout", [o("link", "0dadfa7f-3fc7-4c46-9dc5-3a76db89aa98")]);
+  check("site arena preview", text(r).includes("JakeStateFarm"), text(r).slice(0, 300));
+  r = await press("rej:site:0dadfa7f-3fc7-4c46-9dc5-3a76db89aa98");
+  check("reject", text(r).includes("Rejected"), text(r).slice(0, 200));
+  r = await press("pay:site:0dadfa7f-3fc7-4c46-9dc5-3a76db89aa98");
+  check("can't pay after reject", text(r).includes("Rejected"), text(r).slice(0, 200));
+
+  r = await cmd("leaderboard", [o("currency", "protons")]);
+  check("/leaderboard", text(r).includes("<@2002>") && text(r).includes("🥇"), text(r));
+  r = await cmd("payout", [o("link", "https://lichess.org/tournament/UAphcUKk")]);
+  check("unfinished tournament", text(r).includes("hasn't finished"), text(r));
+  r = await cmd("config", [{ type: 1, name: "show" }]);
+  check("/config show", text(r).includes("Payout mode: **approve**"), text(r));
+
+  // scheduled runs: 1st = install, then backdate to find older team events, then games
+  await fetch(`${BASE}/__scheduled`);
+  execSync(`npx wrangler d1 execute atomictheorybot --local --command "UPDATE settings SET value='1780000000000' WHERE key='installed_at'"`, { stdio: "ignore" });
+  await fetch(`${BASE}/__scheduled`);
+  for (let k = 0; k < 40 && (devLog.match(/scan:/g) || []).length < 2; k++) await new Promise((r) => setTimeout(r, 1000));
+  check("scheduled run posts new tournaments to the channel", devLog.includes("POST /channels/555/messages"), devLog.slice(-1500));
+  check("scheduled run handles games", /games: \d+ member/.test(devLog), (devLog.match(/scan[^\n]*/g) || []).join(" // ") || devLog.slice(-600));
+} finally {
+  try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
+  dev.kill();
+  rmSync(".dev.vars", { force: true });
+}
+console.log("\n" + (devLog.match(/scan:[^\n]*/g) || []).join("\n"));
+console.log(fails ? `\n${fails} failed` : "\nall passed");
+process.exit(fails ? 1 : 0);
