@@ -158,6 +158,15 @@ try {
   r = await cmd("balance", [o("lichess", "JakeStateFarm")]);
   const jakeE = Number((text(r).match(/\*\*(\d+)\*\* e⁻/) || [])[1]);
   check("chat Electrons go to the linked Lichess account (30 msgs = 3)", jakeE >= 3, text(r));
+
+  // alt accounts: an alt's winnings go to the main account
+  await fetch(`${BASE}/__test/sql`, { method: "POST", body: "INSERT INTO aliases (alt, main, main_display) VALUES ('mr-best', 'jakestatefarm', 'JakeStateFarm')" });
+  r = await cmd("balance", [o("lichess", "JakeStateFarm")]);
+  const jakeP0 = Number((text(r).match(/\*\*(\d+)\*\* p⁺/) || [])[1]);
+  r = await cmd("give", [o("lichess", "Mr-Best"), o("currency", "protons"), o("amount", 7, 4)]);
+  r = await cmd("balance", [o("lichess", "JakeStateFarm")]);
+  const jakeP1 = Number((text(r).match(/\*\*(\d+)\*\* p⁺/) || [])[1]);
+  check("alt account coins go to the main account", jakeP1 === jakeP0 + 7, jakeP0 + " -> " + jakeP1);
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

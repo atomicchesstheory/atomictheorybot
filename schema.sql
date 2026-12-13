@@ -66,3 +66,10 @@ CREATE TABLE IF NOT EXISTS chat (
   day        TEXT,
   earned     INTEGER NOT NULL DEFAULT 0
 );
+
+-- alt accounts: anything earned by `alt` (lowercase Lichess name) is credited to `main`
+CREATE TABLE IF NOT EXISTS aliases (
+  alt          TEXT PRIMARY KEY,
+  main         TEXT NOT NULL,
+  main_display TEXT NOT NULL
+);

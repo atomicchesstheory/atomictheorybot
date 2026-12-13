@@ -76,6 +76,10 @@ export async function acctOfMember(env, user) {
     : { acct: "d:" + user.id, display: user.global_name || user.username || "member", linked: false };
 }
 
+// Alt accounts: coins earned on an alt go to the main account (aliases table).
+const MAIN = "COALESCE((SELECT main FROM aliases WHERE alt = ?), ?)";
+const MAIN_NAME = "COALESCE((SELECT main_display FROM aliases WHERE alt = ?), ?)";
+
 // Statements that add coins (amount may be negative) and log each movement.
 // D1 allows 100 bound values per statement and ~50 statements per run, so rows are
 // packed into multi-row statements.
@@ -90,19 +94,19 @@ export function creditMany(env, entries) {
       if (e.display) name[e.acct] = e.display;
     }
     const ids = Object.keys(sum);
-    for (let i = 0; i < ids.length; i += 33) {
-      const chunk = ids.slice(i, i + 33);
-      stmts.push(env.DB.prepare(`INSERT INTO balances (acct, display, ${c}) VALUES ${chunk.map(() => "(?, ?, ?)").join(", ")}
+    for (let i = 0; i < ids.length; i += 20) {
+      const chunk = ids.slice(i, i + 20);
+      stmts.push(env.DB.prepare(`INSERT INTO balances (acct, display, ${c}) VALUES ${chunk.map(() => `(${MAIN}, ${MAIN_NAME}, ?)`).join(", ")}
         ON CONFLICT(acct) DO UPDATE SET ${c} = ${c} + excluded.${c}, display = COALESCE(excluded.display, balances.display)`)
-        .bind(...chunk.flatMap((id) => [id, name[id] || null, sum[id]])));
+        .bind(...chunk.flatMap((id) => [id, id, id, name[id] || null, sum[id]])));
     }
   }
   const now = Date.now();
   const log = entries.filter((e) => e.amount);
-  for (let i = 0; i < log.length; i += 16) {
-    const chunk = log.slice(i, i + 16);
-    stmts.push(env.DB.prepare(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}`)
-      .bind(...chunk.flatMap((e) => [e.acct, e.currency, e.amount, e.reason || null, e.ref || null, now])));
+  for (let i = 0; i < log.length; i += 14) {
+    const chunk = log.slice(i, i + 14);
+    stmts.push(env.DB.prepare(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ${chunk.map(() => `(${MAIN}, ?, ?, ?, ?, ?)`).join(", ")}`)
+      .bind(...chunk.flatMap((e) => [e.acct, e.acct, e.currency, e.amount, e.reason || null, e.ref || null, now])));
   }
   return stmts;
 }

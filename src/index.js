@@ -19,6 +19,10 @@ export default {
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }
+    if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/sql") { // local tests only
+      await env.DB.prepare(await request.text()).run();
+      return json({ ok: true });
+    }
     if (request.method === "GET") return new Response("Atomic Theory bot is running ⚛", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     if (request.method !== "POST" || url.pathname !== "/") return new Response("Not found", { status: 404 });
     const body = await verifyRequest(request, env.PUBLIC_KEY);
