@@ -170,8 +170,9 @@ export async function backfillSummary(env) {
 export async function ensureCommands(env, s) {
   const hash = commandsHash() + ":" + (env.GUILD_ID || "global");
   if (s.commands_hash === hash || !env.DISCORD_TOKEN) return false;
-  const path = env.GUILD_ID ? `/applications/${env.APP_ID}/guilds/${env.GUILD_ID}/commands` : `/applications/${env.APP_ID}/commands`;
-  await api(env, "PUT", path, COMMANDS);
+  const guilds = String(env.GUILD_ID || "").split(",").map((g) => g.trim()).filter(Boolean);
+  if (!guilds.length) await api(env, "PUT", `/applications/${env.APP_ID}/commands`, COMMANDS);
+  for (const g of guilds) await api(env, "PUT", `/applications/${env.APP_ID}/guilds/${g}/commands`, COMMANDS);
   await setSetting(env, "commands_hash", hash);
   return true;
 }

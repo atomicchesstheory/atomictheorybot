@@ -28,7 +28,8 @@ function deferred(i, env, ctx, work, ephemeral = false) {
 
 export async function handleInteraction(i, env, ctx) {
   if (i.type === 1) return { type: RESPONSE.PONG };
-  if (env.GUILD_ID && i.guild_id !== env.GUILD_ID) return reply("This bot only works in the Atomic Theory server.", true);
+  const guilds = String(env.GUILD_ID || "").split(",").map((g) => g.trim()).filter(Boolean);
+  if (guilds.length && !guilds.includes(i.guild_id)) return reply("This bot only works in the Atomic Theory server.", true);
   if (!i.guild_id) return reply("Use me inside the server.", true);
   try {
     if (i.type === 2) {
