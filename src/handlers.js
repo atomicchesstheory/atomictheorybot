@@ -161,7 +161,7 @@ const COMMANDS = {
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO aliases (alt, main, main_display) VALUES (?, ?, ?)").bind(a.id, m.id, m.username),
         env.DB.prepare("UPDATE aliases SET main = ?, main_display = ? WHERE main = ?").bind(m.id, m.username, a.id), // alts of the alt follow
-        ...mergeStmts(env, a.id, m.id, m.username),
+        ...mergeStmts(env, a.id, m.id, m.username, a.username),
       ]);
       const b = await getBalance(env, m.id);
       return { content: `🔀 **${esc(a.username)}** is now an alt of **${esc(m.username)}**. Everything it earns goes to ${esc(m.username)}.` +

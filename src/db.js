@@ -112,10 +112,12 @@ export function creditMany(env, entries) {
   }
   const now = Date.now();
   const log = entries.filter((e) => e.amount);
-  for (let i = 0; i < log.length; i += 14) {
-    const chunk = log.slice(i, i + 14);
-    stmts.push(env.DB.prepare(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ${chunk.map(() => `(${MAIN}, ?, ?, ?, ?, ?)`).join(", ")}`)
-      .bind(...chunk.flatMap((e) => [e.acct, e.acct, e.currency, e.amount, e.reason || null, e.ref || null, now])));
+  // coins earned on an alt are logged on the main account as "… (as AltName)"
+  const REASON = "COALESCE(?, '') || COALESCE((SELECT ' (as ' || ? || ')' FROM aliases WHERE alt = ?), '')";
+  for (let i = 0; i < log.length; i += 11) {
+    const chunk = log.slice(i, i + 11);
+    stmts.push(env.DB.prepare(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ${chunk.map(() => `(${MAIN}, ?, ?, ${REASON}, ?, ?)`).join(", ")}`)
+      .bind(...chunk.flatMap((e) => [e.acct, e.acct, e.currency, e.amount, e.reason || null, e.display || e.acct, e.acct, e.ref || null, now])));
   }
   return stmts;
 }
@@ -142,14 +144,16 @@ export async function applyFloorStmts(env, discordId, acct, display) {
 }
 
 // Move a temporary Discord account's coins into a Lichess account (on /link).
-export function mergeStmts(env, fromAcct, toAcct, display) {
+export function mergeStmts(env, fromAcct, toAcct, display, asName = null) {
   return [
     env.DB.prepare(`INSERT INTO balances (acct, display, protons, electrons) SELECT ?, ?, protons, electrons FROM balances WHERE acct = ?
       ON CONFLICT(acct) DO UPDATE SET protons = balances.protons + excluded.protons, electrons = balances.electrons + excluded.electrons, display = excluded.display`)
       .bind(toAcct, display, fromAcct),
     env.DB.prepare("INSERT INTO balances (acct, display) VALUES (?, ?) ON CONFLICT(acct) DO UPDATE SET display = excluded.display").bind(toAcct, display),
     env.DB.prepare("DELETE FROM balances WHERE acct = ?").bind(fromAcct),
-    env.DB.prepare("UPDATE ledger SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),
+    asName
+      ? env.DB.prepare("UPDATE ledger SET acct = ?, reason = COALESCE(reason, '') || ? WHERE acct = ?").bind(toAcct, ` (as ${asName})`, fromAcct)
+      : env.DB.prepare("UPDATE ledger SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),
   ];
 }
 
