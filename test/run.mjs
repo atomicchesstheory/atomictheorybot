@@ -202,6 +202,18 @@ try {
 
   // "P" prize wording
   check("parseTC reads P prizes", JSON.stringify((await import("../src/tournaments.js")).parseTC("1st: 20 P\n2nd: 10 P\n3rd-4th: 5 Protons")) === "[20,10,5,5]", "");
+
+  // /pay: player-to-player Protons
+  r = await cmd("balance", [o("lichess", "maxwellssilvrhaMMer")]);
+  const maxP0 = Number((text(r).match(/\*\*(\d+)\*\* p⁺/) || [])[1]);
+  r = await cmd("pay", [o("amount", 3, 4), o("lichess", "mss365")], { user: "2002", perms: NONE });
+  check("/pay sends Protons", text(r).includes("sent **3** p⁺"), text(r));
+  r = await cmd("balance", [o("lichess", "maxwellssilvrhaMMer")]);
+  check("/pay takes them from the sender", Number((text(r).match(/\*\*(\d+)\*\* p⁺/) || [])[1]) === maxP0 - 3, text(r));
+  r = await cmd("pay", [o("amount", 999999, 4), o("lichess", "mss365")], { user: "2002", perms: NONE });
+  check("/pay can't overspend", text(r).includes("You only have"), text(r));
+  r = await cmd("pay", [o("amount", 1, 4), o("currency", "electrons"), o("lichess", "mss365")], { user: "2001", perms: NONE });
+  check("/pay Electrons", text(r).includes("sent **1** e⁻"), text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

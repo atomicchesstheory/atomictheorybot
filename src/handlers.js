@@ -170,6 +170,33 @@ const COMMANDS = {
     });
   },
 
+  async pay(i, env) {
+    const o = opts(i.data.options);
+    if (!o.user && !o.lichess) return reply("Pick who to pay: a Discord member (user) or a Lichess username (lichess).", true);
+    const me = caller(i);
+    const from = await acctOfMember(env, me);
+    const to = await target(i, env, null);
+    if (!to || to.acct === from.acct) return reply("You can't pay yourself.", true);
+    const amount = Math.floor(o.amount);
+    const c = o.currency === "electrons" ? "electrons" : "protons";
+    // move the Protons in one statement batch; the guard stops overspending even if two /pay run at once
+    const ref = "transfer:" + i.id;
+    const res = await env.DB.prepare(`UPDATE balances SET ${c} = ${c} - ? WHERE acct = ? AND ${c} >= ?`).bind(amount, from.acct, amount).run();
+    if (!res.meta.changes) {
+      const b = await getBalance(env, from.acct);
+      return reply(`You only have ${fmt(b[c], c)}.`, true);
+    }
+    const note = o.note ? `: ${String(o.note).slice(0, 100)}` : "";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(from.acct, c, -amount, `paid to ${to.display}${note}`, ref, Date.now()),
+      ...creditMany(env, [{ acct: to.acct, display: to.display, currency: c, amount, reason: `from ${from.display}${note}`, ref }]),
+    ]);
+    const label = to.discordId ? `<@${to.discordId}>` : `**${esc(to.display)}**`;
+    const b = await getBalance(env, from.acct);
+    return reply(`💸 <@${me.id}> sent ${fmt(amount, c)} to ${label}${o.note ? ` · "${esc(o.note)}"` : ""}. You have ${fmt(b[c], c)} left.`);
+  },
+
   async give(i, env) { return adjust(i, env, 1); },
   async take(i, env) { return adjust(i, env, -1); },
 

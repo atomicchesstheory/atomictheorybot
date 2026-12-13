@@ -58,7 +58,7 @@ const STATUS = {
 const FLOOR_CUTOFF = 1797139052000;
 export async function printedInYear(env, year) {
   const row = await env.DB.prepare(`SELECT COALESCE(SUM(l.amount), 0) AS n FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
-    WHERE l.currency = 'protons' AND l.amount > 0
+    WHERE l.currency = 'protons' AND l.amount > 0 AND (l.ref IS NULL OR l.ref NOT LIKE 'transfer:%')
       AND (CASE WHEN l.ref LIKE 'floor:%' THEN (CASE WHEN l.at < ${FLOOR_CUTOFF} THEN 2026
              ELSE MAX(2027, CAST(strftime('%Y', l.at / 1000, 'unixepoch') AS INTEGER)) END)
            ELSE COALESCE(p.cap_year, CAST(strftime('%Y', COALESCE(p.finished_at, l.at) / 1000, 'unixepoch') AS INTEGER)) END) = ?`).bind(year).first();
