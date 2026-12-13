@@ -166,12 +166,21 @@ export async function siteFinishedGames(env, sinceIso) {
   return out;
 }
 
+// Look up a Lichess account: { id, username } or null if it doesn't exist.
+// Uses /api/users/status (Lichess rate-limits /api/user/{name} from Cloudflare's shared IPs).
 export async function lichessUser(name) {
-  const r = await fetch(`${LI}/api/user/${encodeURIComponent(name)}`, { headers: UA });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`Lichess is not responding (${r.status}). Try again in a minute.`);
-  const u = await r.json();
-  return u.disabled ? null : u;
+  const clean = String(name).trim();
+  if (!/^[A-Za-z0-9_-]{2,30}$/.test(clean)) return null;
+  const r = await fetch(`${LI}/api/users/status?ids=${encodeURIComponent(clean.toLowerCase())}`, { headers: UA });
+  if (r.ok) {
+    const [u] = await r.json();
+    return u ? { id: u.id, username: u.name } : null;
+  }
+  const r2 = await fetch(`${LI}/api/user/${encodeURIComponent(clean)}`, { headers: UA });
+  if (r2.status === 404) return null;
+  if (!r2.ok) throw new Error(`Lichess is not responding (${r2.status}). Try again in a minute.`);
+  const u = await r2.json();
+  return u.disabled ? null : { id: u.id, username: u.username };
 }
 
 // ---- TC prizes in descriptions ----------------------------------------------------------
