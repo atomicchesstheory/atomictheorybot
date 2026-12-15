@@ -265,7 +265,7 @@ export async function scan(env, { forceGames = false } = {}) {
   try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); await setSetting(env, "summary_error", String(e.message).slice(0, 500)); }
 
   // 4. Electrons for site games
-  if (forceGames || new Date().getUTCMinutes() < 10 || new Date().getUTCMinutes() >= 30 && new Date().getUTCMinutes() < 40) {
+  { // every run (every 10 minutes)
     try { log.push(await awardGames(env, s)); } catch (e) { log.push("games: " + e.message); }
   }
   return log;
