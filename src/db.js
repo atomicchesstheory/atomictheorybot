@@ -35,9 +35,9 @@ export const DEFAULTS = {
 };
 
 export const CURRENCIES = ["protons", "electrons"];
-export const SYM = { protons: "p⁺", electrons: "e⁻" };
-export const NAME = { protons: "Protons", electrons: "Electrons" };
-export const fmt = (n, cur) => `**${Number(n).toLocaleString("en-US")}** ${SYM[cur]}`;
+export const SYM = { protons: "p⁺", electrons: "e⁻", chips: "chips" };
+export const NAME = { protons: "Protons", electrons: "Electrons", chips: "chips" };
+export const fmt = (n, cur) => `**${Number(n).toLocaleString("en-US")}** ${cur === "chips" && Number(n) === 1 ? "chip" : SYM[cur]}`;
 
 export async function getSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all();
@@ -80,7 +80,7 @@ export const isDiscordAcct = (acct) => acct.startsWith("d:");
 
 // The account a Discord member's coins live in, and the name to show for it.
 export async function acctOfMember(env, user) {
-  const link = await env.DB.prepare("SELECT lichess, display FROM links WHERE discord_id = ?").bind(user.id).first();
+  const link = await env.DB.prepare("SELECT COALESCE(a.main, l.lichess) AS lichess, COALESCE(a.main_display, l.display) AS display FROM links l LEFT JOIN aliases a ON a.alt = l.lichess WHERE l.discord_id = ?").bind(user.id).first();
   return link ? { acct: link.lichess, display: link.display, linked: true }
     : { acct: "d:" + user.id, display: user.global_name || user.username || "member", linked: false };
 }
@@ -123,8 +123,8 @@ export function creditMany(env, entries) {
 }
 
 export async function getBalance(env, acct) {
-  const row = await env.DB.prepare("SELECT display, protons, electrons FROM balances WHERE acct = ?").bind(acct).first();
-  return row || { display: null, protons: 0, electrons: 0 };
+  const row = await env.DB.prepare("SELECT display, protons, electrons, chips FROM balances WHERE acct = ?").bind(acct).first();
+  return row || { display: null, protons: 0, electrons: 0, chips: 0 };
 }
 
 // Starting balances carried over from the old TC/SC currency bot, per Discord member.
@@ -146,11 +146,12 @@ export async function applyFloorStmts(env, discordId, acct, display) {
 // Move a temporary Discord account's coins into a Lichess account (on /link).
 export function mergeStmts(env, fromAcct, toAcct, display, asName = null) {
   return [
-    env.DB.prepare(`INSERT INTO balances (acct, display, protons, electrons) SELECT ?, ?, protons, electrons FROM balances WHERE acct = ?
-      ON CONFLICT(acct) DO UPDATE SET protons = balances.protons + excluded.protons, electrons = balances.electrons + excluded.electrons, display = excluded.display`)
+    env.DB.prepare(`INSERT INTO balances (acct, display, protons, electrons, chips) SELECT ?, ?, protons, electrons, chips FROM balances WHERE acct = ?
+      ON CONFLICT(acct) DO UPDATE SET protons = balances.protons + excluded.protons, electrons = balances.electrons + excluded.electrons, chips = balances.chips + excluded.chips, display = excluded.display`)
       .bind(toAcct, display, fromAcct),
     env.DB.prepare("INSERT INTO balances (acct, display) VALUES (?, ?) ON CONFLICT(acct) DO UPDATE SET display = excluded.display").bind(toAcct, display),
     env.DB.prepare("DELETE FROM balances WHERE acct = ?").bind(fromAcct),
+    env.DB.prepare("UPDATE blackjack SET acct = ? WHERE acct = ? AND status = 'active'").bind(toAcct, fromAcct), // a hand in progress pays the new account
     asName
       ? env.DB.prepare("UPDATE ledger SET acct = ?, reason = COALESCE(reason, '') || ? WHERE acct = ?").bind(toAcct, ` (as ${asName})`, fromAcct)
       : env.DB.prepare("UPDATE ledger SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),

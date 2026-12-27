@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS balances (
   acct       TEXT PRIMARY KEY,
   display    TEXT,
   protons    INTEGER NOT NULL DEFAULT 0,
-  electrons  INTEGER NOT NULL DEFAULT 0
+  electrons  INTEGER NOT NULL DEFAULT 0,
+  chips      INTEGER NOT NULL DEFAULT 0   -- play money for games: 1 Electron = 3 chips
 );
 
 -- every coin movement, for auditing
@@ -94,3 +95,20 @@ CREATE TABLE IF NOT EXISTS floors (
   electrons  INTEGER NOT NULL DEFAULT 0,
   applied_at INTEGER
 );
+
+-- blackjack hands (vs the bot); step guards against acting twice on the same state
+CREATE TABLE IF NOT EXISTS blackjack (
+  id         TEXT PRIMARY KEY,
+  discord_id TEXT NOT NULL,
+  acct       TEXT NOT NULL,
+  stake      INTEGER NOT NULL,       -- already taken from the player's chips
+  deck       TEXT NOT NULL,          -- JSON, undealt cards
+  player     TEXT NOT NULL,
+  dealer     TEXT NOT NULL,          -- second card stays hidden until the hand is done
+  status     TEXT NOT NULL,          -- active | done
+  result     TEXT,
+  payout     INTEGER NOT NULL DEFAULT 0,
+  step       INTEGER NOT NULL DEFAULT 0,
+  at         INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS blackjack_active ON blackjack (discord_id) WHERE status = 'active';

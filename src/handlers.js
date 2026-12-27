@@ -4,6 +4,7 @@ import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
 import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, dayKey, dayStart, nextDayStart, acctOfMember, mergeStmts, isDiscordAcct, applyFloorStmts } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
+import { exchange, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -70,6 +71,7 @@ const COMMANDS = {
       fields: [
         { name: "Protons", value: `${fmt(b.protons, "protons")}${ranked && b.protons ? ` · #${rp}` : ""}`, inline: true },
         { name: "Electrons", value: `${fmt(b.electrons, "electrons")}${ranked && b.electrons ? ` · #${re}` : ""}`, inline: true },
+        { name: "Chips", value: fmt(b.chips, "chips"), inline: true },
         ...(titles.length ? [{ name: "🏅 Titles", value: titles.join(" · "), inline: false }] : []),
       ],
     }] });
@@ -168,6 +170,36 @@ const COMMANDS = {
         (moved.protons || moved.electrons ? ` Moved its ${fmt(moved.protons, "protons")} · ${fmt(moved.electrons, "electrons")} over.` : "") +
         ` ${esc(m.username)} now has ${fmt(b.protons, "protons")} · ${fmt(b.electrons, "electrons")}.` };
     });
+  },
+
+  async exchange(i, env) {
+    const o = opts(i.data.options);
+    const a = await acctOfMember(env, caller(i));
+    const r = await exchange(env, a, o.to, o.amount, "Discord");
+    if (r.error) return reply(r.balance ? `You only have ${o.to === "chips" ? fmt(r.balance.electrons, "electrons") : fmt(r.balance.chips, "chips")}.` : r.error, true);
+    const got = o.to === "chips" ? `${fmt(-r.electrons, "electrons")} → ${fmt(r.chips, "chips")}` : `${fmt(-r.chips, "chips")} → ${fmt(r.electrons, "electrons")}`;
+    const kept = o.to === "electrons" && -r.chips < o.amount ? `\n-# Chips convert in ${RATE}s, so the extra ${o.amount + r.chips} stayed as chips.` : "";
+    return reply(`🔄 ${got}. You now have ${fmt(r.balance.electrons, "electrons")} and ${fmt(r.balance.chips, "chips")}.${kept}`);
+  },
+
+  async rps(i, env) {
+    const o = opts(i.data.options);
+    const a = await acctOfMember(env, caller(i));
+    const r = await playRps(env, a.acct, o.bet, o.pick);
+    const b = await getBalance(env, a.acct);
+    if (!r) return reply(noChips(b), true);
+    const head = r.delta > 0 ? `**You win ${r.delta.toLocaleString("en-US")}!**` : r.delta < 0 ? `**You lose ${(-r.delta).toLocaleString("en-US")}.**` : "**Tie.** Your bet is returned.";
+    return reply({ embeds: [{ color: r.delta > 0 ? 0x23a55a : r.delta < 0 ? 0xda373c : 0x80848e, title: "Rock paper scissors",
+      description: `<@${caller(i).id}> ${RPS[o.pick]} vs ${RPS[r.bot]} Bot\n${head}\nYou have ${fmt(b.chips, "chips")}.` }] });
+  },
+
+  async blackjack(i, env) {
+    const me = caller(i), a = await acctOfMember(env, me);
+    const open = await activeHand(env, me.id);
+    if (open) return reply({ content: "You already have a hand going. Finish this one first:", ...(await handMessage(env, open)) });
+    const hand = await dealHand(env, crypto.randomUUID().slice(0, 13), me.id, a.acct, opts(i.data.options).bet);
+    if (!hand) return reply(noChips(await getBalance(env, a.acct)), true);
+    return reply(await handMessage(env, hand));
   },
 
   async pay(i, env) {
@@ -315,6 +347,43 @@ async function adjust(i, env, sign) {
   return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} ${label}${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
 }
 
+const noChips = (b) => `You only have ${fmt(b.chips, "chips")}. Get more with \`/exchange\` (1 Electron = ${RATE} chips).`;
+
+const BJ_RESULT = {
+  blackjack: "Blackjack!", win: "You win!", dealer_bust: "Dealer busts, you win!",
+  push: "Push. Your bet is returned.", lose: "Dealer wins.", bust: "Bust!", dealer_blackjack: "Dealer has blackjack.",
+};
+async function handMessage(env, h) {
+  const live = h.status === "active";
+  const show = (cards) => cards.map((c) => `\`${c}\``).join(" ");
+  const b = await getBalance(env, h.acct);
+  const net = h.payout - h.stake;
+  const outcome = live ? "" : `\n\n**${BJ_RESULT[h.result]}** ${net > 0 ? `+${net.toLocaleString("en-US")} chips.` : net < 0 ? `-${(-net).toLocaleString("en-US")} chips.` : ""}\nYou have ${fmt(b.chips, "chips")}.`;
+  const btn = (action, label, style, disabled = false) => ({ type: 2, style, label, custom_id: `bj:${action}:${h.id}:${h.step}`, disabled });
+  return {
+    embeds: [{
+      title: `Blackjack · bet ${h.stake.toLocaleString("en-US")}`,
+      color: live ? 0x5865f2 : net > 0 ? 0x23a55a : net < 0 ? 0xda373c : 0x80848e,
+      description: `<@${h.discord_id}>: ${show(h.player)} (**${handValue(h.player).total}**)\nDealer: ${live ? `${show(h.dealer.slice(0, 1))} \`??\`` : `${show(h.dealer)} (**${handValue(h.dealer).total}**)`}${outcome}`,
+    }],
+    components: live ? [{ type: 1, components: [
+      btn("hit", "Hit", 1), btn("stand", "Stand", 2),
+      ...(h.player.length === 2 ? [btn("double", "Double", 2, b.chips < h.stake)] : []),
+    ] }] : [],
+  };
+}
+
+async function blackjackButton(i, env, [action, id, step]) {
+  const hand = await getHand(env, id);
+  if (!hand) return reply("That hand no longer exists.", true);
+  if (hand.discord_id !== caller(i).id) return reply("That's not your hand. Start your own with `/blackjack`.", true);
+  // an old copy of the message, or a double-click: just show where the hand really is
+  if (hand.status !== "active" || String(hand.step) !== step || !["hit", "stand", "double"].includes(action)) return { type: RESPONSE.UPDATE, data: await handMessage(env, hand) };
+  const r = await actHand(env, hand, action);
+  if (r.error) return reply(r.error, true);
+  return { type: RESPONSE.UPDATE, data: await handMessage(env, r.hand) };
+}
+
 // One page of the leaderboard, with ◀ ▶ buttons anyone can press.
 const PER_PAGE = 15;
 async function leaderboardMessage(env, c, page) {
@@ -342,6 +411,7 @@ async function leaderboardMessage(env, c, page) {
 async function button(i, env) {
   const [action, ...rest] = i.data.custom_id.split(":");
   const id = rest.join(":");
+  if (action === "bj") return blackjackButton(i, env, rest); // only the player whose hand it is
   if (action === "lb") return { type: RESPONSE.UPDATE, data: await leaderboardMessage(env, rest[0], Number(rest[1])) }; // anyone can page
   if (!isAdmin(i)) return reply("Only server admins can approve payouts.", true);
   if (action === "payall" || action === "rejall") {

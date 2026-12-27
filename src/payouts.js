@@ -341,10 +341,10 @@ export async function historyData(env, name) {
   const acct = String(name).trim().toLowerCase().slice(0, 40);
   if (!acct || acct.startsWith("d:")) return { name, protons: [], electrons: {} };
   const [bal, prot, elec] = await Promise.all([
-    env.DB.prepare("SELECT display, protons, electrons FROM balances WHERE acct = ?").bind(acct).first(),
+    env.DB.prepare("SELECT display, protons, electrons, chips FROM balances WHERE acct = ?").bind(acct).first(),
     env.DB.prepare(`SELECT l.amount, l.reason, l.at, p.url, p.finished_at FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
       WHERE l.acct = ? AND l.currency = 'protons' ORDER BY COALESCE(p.finished_at, l.at) DESC LIMIT 200`).bind(acct).all(),
-    env.DB.prepare(`SELECT CASE WHEN ref LIKE 'daily:%' THEN 'daily' WHEN ref LIKE 'chat:%' THEN 'chat' WHEN ref LIKE 'games:%' THEN 'games' ELSE 'other' END AS src,
+    env.DB.prepare(`SELECT CASE WHEN ref LIKE 'daily:%' THEN 'daily' WHEN ref LIKE 'chat:%' THEN 'chat' WHEN ref LIKE 'games:%' THEN 'games' WHEN ref LIKE 'exchange:%' THEN 'exchange' ELSE 'other' END AS src,
       SUM(amount) AS amount FROM ledger WHERE acct = ? AND currency = 'electrons' GROUP BY src`).bind(acct).all(),
   ]);
   return {
@@ -352,6 +352,7 @@ export async function historyData(env, name) {
     titles: await (async () => { const lad = laddersOf(await getSettings(env)); return bal ? [titleFor(lad.protons, bal.protons), titleFor(lad.electrons, bal.electrons)].filter(Boolean) : []; })(),
     protons_total: bal ? bal.protons : 0,
     electrons_total: bal ? bal.electrons : 0,
+    chips_total: bal ? bal.chips : 0,
     protons: prot.results.map((r) => ({ amount: r.amount, reason: r.reason, url: r.url || null, at: r.finished_at || r.at })),
     electrons: Object.fromEntries(elec.results.map((r) => [r.src, r.amount])),
   };

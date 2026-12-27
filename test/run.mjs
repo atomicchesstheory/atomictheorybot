@@ -216,6 +216,105 @@ try {
   check("/pay can't overspend", text(r).includes("You only have"), text(r));
   r = await cmd("pay", [o("amount", 1, 4), o("currency", "electrons"), o("lichess", "mss365")], { user: "2001", perms: NONE });
   check("/pay Electrons", text(r).includes("sent **1** e⁻"), text(r));
+
+  // ---- chips: exchange, rps, blackjack ----
+  const C = await import("../src/chips.js");
+  const wal = async (user) => { // balances straight from /balance
+    const f = (await cmd("balance", [], { user })).data.embeds[0].fields, n = (name) => Number(f.find((x) => x.name === name).value.match(/\*\*([\d,]+)\*\*/)[1].replace(/,/g, ""));
+    return { e: n("Electrons"), c: n("Chips") };
+  };
+  const P = { user: "7001", perms: NONE };
+  await cmd("give", [o("user", "7001", 6), o("currency", "electrons"), o("amount", 100, 4)]);
+  r = await cmd("exchange", [o("to", "chips"), o("amount", 40, 4)], P);
+  let w = await wal("7001");
+  check("40 Electrons -> 120 chips", w.e === 60 && w.c === 120, JSON.stringify(w) + text(r));
+  r = await cmd("exchange", [o("to", "electrons"), o("amount", 20, 4)], P);
+  w = await wal("7001");
+  check("20 chips -> 6 Electrons, 2 chips kept", w.e === 66 && w.c === 102 && text(r).includes("extra 2"), JSON.stringify(w) + text(r));
+  r = await cmd("exchange", [o("to", "chips"), o("amount", 67, 4)], P);
+  check("can't exchange more Electrons than you have", text(r).includes("You only have **66**"), text(r));
+  r = await cmd("exchange", [o("to", "electrons"), o("amount", 103, 4)], P);
+  w = await wal("7001");
+  check("103 chips needs 102: allowed by rounding, never negative", w.c === 0 && w.e === 100, JSON.stringify(w) + text(r));
+  r = await cmd("exchange", [o("to", "electrons"), o("amount", 2, 4)], P);
+  check("2 chips is too few", text(r).includes("at least 3"), text(r));
+  await cmd("exchange", [o("to", "chips"), o("amount", 100, 4)], P); // 300 chips
+  await Promise.all(Array.from({ length: 6 }, () => cmd("exchange", [o("to", "electrons"), o("amount", 150, 4)], P)));
+  w = await wal("7001");
+  check("simultaneous exchanges can't overspend", w.c === 0 && w.e === 100, JSON.stringify(w));
+  await cmd("exchange", [o("to", "chips"), o("amount", 100, 4)], P);
+
+  // rps: balance always moves by exactly the announced result
+  let ok = true, seen = new Set(), last = 300;
+  for (let k = 0; k < 25; k++) {
+    r = await cmd("rps", [o("bet", 5, 4), o("pick", ["rock", "paper", "scissors"][k % 3])], P);
+    const d = text(r).includes("You win") ? 5 : text(r).includes("You lose") ? -5 : 0;
+    seen.add(d); w = await wal("7001");
+    if (w.c !== last + d) ok = false;
+    last = w.c;
+  }
+  check("rps pays what it says", ok && seen.size === 3, JSON.stringify([...seen]));
+  r = await cmd("rps", [o("bet", 100000, 4), o("pick", "rock")], P);
+  check("rps can't bet more than you have", text(r).includes("You only have"), text(r));
+
+  // blackjack rules
+  const v = (s) => C.handValue(s.split(" ")).total, st = (p, q) => C.settle(p.split(" "), q.split(" "), 10);
+  check("hand values", v("A♠ K♠") === 21 && v("A♠ A♥ 9♦") === 21 && v("10♠ 5♥ A♦") === 16 && v("K♠ Q♥ 5♦") === 25);
+  check("blackjack pays 3:2, push returns, bust loses", st("A♠ K♠", "10♠ 9♥").payout === 25 && st("A♠ K♠", "A♥ Q♥").payout === 10 && st("K♠ Q♥ 5♦", "10♠ 6♥").payout === 0
+    && st("10♠ 9♠", "10♥ 6♥ K♥").payout === 20 && st("7♠ 7♥ 7♦", "A♥ Q♥").payout === 0 && st("10♠ 8♠", "10♥ 8♥").payout === 10);
+  check("deck is 52 different cards", new Set(C.newDeck()).size === 52);
+
+  // blackjack through Discord: play hands, checking the balance after each one
+  ok = true; let hands = 0, why = "", doubled = 0, foreign = null, stale = null;
+  for (let k = 0; k < 30; k++) {
+    const before = (await wal("7001")).c;
+    r = await cmd("blackjack", [o("bet", 4, 4)], P);
+    let m = r.data, guard = 0;
+    while (m.components && m.components.length && guard++ < 12) {
+      const btns = m.components[0].components, hit = btns[0].custom_id;
+      if (!foreign) { foreign = text(await press(hit, { user: "7002", perms: NONE })); }
+      if (text({ data: m }).includes("??") === false) { ok = false; why = "hole card shown"; }
+      const total = Number(m.embeds[0].description.match(/\*\*(\d+)\*\*/)[1]);
+      const dbl = btns.find((b) => b.label === "Double" && !b.disabled);
+      const id = dbl && k % 4 === 0 ? dbl.custom_id : total < 16 ? hit : btns[1].custom_id;
+      if (id === (dbl && dbl.custom_id)) doubled++;
+      // double-click: the same button twice at once must only act once
+      const [x, y] = await Promise.all([press(id, P), press(id, P)]);
+      m = (await press(id, P)).data; // stale click: shows the true state
+      if (!m.embeds) { ok = false; why = JSON.stringify([x, y, m]); break; }
+    }
+    const d = m.embeds[0].description, net = Number(((d.match(/([+-][\d,]+) chips\./) || [])[1] || "0").replace(",", "")), after = (await wal("7001")).c;
+    if (after !== before + net) { ok = false; why = before + " " + after + " " + d; }
+    hands++;
+  }
+  check("30 blackjack hands (with double-clicks) balance exactly", ok && hands === 30 && doubled > 0, why + " doubled " + doubled);
+  check("nobody else can play your hand", foreign && foreign.includes("not your hand"), String(foreign));
+  let m0;
+  for (let k = 0; k < 10; k++) { m0 = (await cmd("blackjack", [o("bet", 1, 4)], P)).data; if (m0.components.length) break; }
+  r = await cmd("blackjack", [o("bet", 1, 4)], P);
+  check("one hand at a time, reopened if you lose it", text(r).includes("already have a hand") && r.data.components.length === 1, text(r));
+  await press(m0.components[0].components[1].custom_id, P);
+
+  // website exchange
+  const web = (body, h = {}) => fetch(BASE + "/exchange", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://atomicchesstheory.com", ...h }, body: JSON.stringify(body) });
+  const as = (n) => ({ Authorization: "Bearer test:" + n });
+  await cmd("give", [o("lichess", "webplayer"), o("currency", "electrons"), o("amount", 10, 4)]);
+  let wr = await web({ to: "chips", amount: 4 }, as("WebPlayer")), wj = await wr.json();
+  check("website exchange", wj.ok && wj.balance.electrons === 6 && wj.balance.chips === 12 && wr.headers.get("access-control-allow-origin") === "https://atomicchesstheory.com", JSON.stringify(wj));
+  check("website exchange needs a sign-in", (await web({ to: "chips", amount: 1 })).status === 401);
+  check("website rejects a made-up Lichess token", (await web({ to: "chips", amount: 1 }, { Authorization: "Bearer lio_notarealtoken" })).status === 401);
+  const bad = [];
+  for (const b of [{ to: "chips", amount: -5 }, { to: "chips", amount: 1.5 }, { to: "chips", amount: "abc" }, { to: "protons", amount: 1 }, { to: "chips", amount: 7 }, { amount: 1 }, null]) bad.push((await web(b, as("webplayer"))).status);
+  check("website rejects bad amounts", bad.every((x) => x === 400), bad.join());
+  wj = await fetch(BASE + "/history?name=webplayer").then((x) => x.json());
+  check("history shows chips and exchanges", wj.chips_total === 12 && wj.electrons.exchange === -4 && wj.electrons_total === 6, JSON.stringify(wj));
+  wj = await (await web({ to: "electrons", amount: 3 }, { ...as("webplayer"), Origin: "https://evil.example" })).headers.get("access-control-allow-origin");
+  check("other sites aren't allowed to call it", wj === "https://atomicchesstheory.com", wj);
+
+  // linking carries chips over
+  const c0 = (await wal("7001")).c;
+  r = await cmd("link", [o("user", "7001", 6), o("lichess", "MarcotheTiger")]);
+  check("/link moves chips to the Lichess account", (await wal("7001")).c === c0 && c0 > 0, text(r));
 } finally {
   try { execSync(process.platform === "win32" ? `taskkill /pid ${dev.pid} /T /F` : `pkill -P ${dev.pid}`, { stdio: "ignore" }); } catch {}
   dev.kill();

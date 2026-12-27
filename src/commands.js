@@ -12,7 +12,7 @@ const user = (description, required = true) => ({ type: 6, name: "user", descrip
 const lichess = (description) => ({ type: 3, name: "lichess", description, required: false });
 
 export const COMMANDS = [
-  { name: "balance", description: "Show your Protons and Electrons (or another member's)", ...GUILD_ONLY,
+  { name: "balance", description: "Show your Protons, Electrons and chips (or another member's)", ...GUILD_ONLY,
     options: [user("A Discord member", false), lichess("Or any Lichess username")] },
   { name: "leaderboard", description: "Top Proton or Electron balances", ...GUILD_ONLY,
     options: [currency(false), { type: 4, name: "page", description: "Which page (15 players each)", required: false, min_value: 1 }] },
@@ -22,6 +22,17 @@ export const COMMANDS = [
       { ...currency(false), description: "Protons (default) or Electrons" },
       user("Who gets them (a Discord member)", false), lichess("Or their Lichess username"),
       { type: 3, name: "note", description: "Optional message", required: false, max_length: 100 }] },
+
+  { name: "exchange", description: "Swap Electrons and chips (1 Electron = 3 chips)", ...GUILD_ONLY,
+    options: [{ type: 3, name: "to", description: "What you want to get", required: true,
+        choices: [{ name: "Chips (spend Electrons)", value: "chips" }, { name: "Electrons (spend chips)", value: "electrons" }] },
+      { type: 4, name: "amount", description: "How many to spend", required: true, min_value: 1, max_value: 1000000 }] },
+  { name: "blackjack", description: "Play blackjack against the bot for chips", ...GUILD_ONLY,
+    options: [{ type: 4, name: "bet", description: "Chips to bet", required: true, min_value: 1, max_value: 1000000 }] },
+  { name: "rps", description: "Rock paper scissors against the bot for chips", ...GUILD_ONLY,
+    options: [{ type: 4, name: "bet", description: "Chips to bet", required: true, min_value: 1, max_value: 1000000 },
+      { type: 3, name: "pick", description: "Your move", required: true,
+        choices: [{ name: "🪨 Rock", value: "rock" }, { name: "📄 Paper", value: "paper" }, { name: "✂️ Scissors", value: "scissors" }] }] },
 
   { name: "link", description: "Link a member to their Lichess account (shows their coins in Discord)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [user("The Discord member"), { type: 3, name: "lichess", description: "Their Lichess username", required: true }] },

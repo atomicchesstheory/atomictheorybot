@@ -8,6 +8,7 @@ import { scan, leaderboardData, historyData } from "./payouts.js";
 import { scanChat, creditChat } from "./chat.js";
 import { syncTitles } from "./titles.js";
 import { getSettings } from "./db.js";
+import { exchangeEndpoint } from "./chips.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -22,6 +23,7 @@ export default {
       return new Response(JSON.stringify(await historyData(env, url.searchParams.get("name") || "")), { headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
     }
+    if (url.pathname === "/exchange") return exchangeEndpoint(request, env); // website: swap Electrons and chips
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }
