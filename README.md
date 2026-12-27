@@ -4,6 +4,7 @@ A Discord bot for the Atomic Theory server with two currencies:
 
 - **Protons (p⁺)** — paid out for tournament placements.
 - **Electrons (e⁻)** — earned from `/daily` and from playing games.
+- **Chips** are play money for games. 1 Electron = 3 chips, both ways, with `/exchange` or on the website. They have no cash value.
 
 It runs free on Cloudflare Workers with a D1 database, and needs no always-on server.
 
@@ -31,6 +32,10 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 - `/balance [user]`
 - `/leaderboard [currency]`
 - `/daily`
+- `/pay`
+- `/exchange to:<chips|electrons> amount:<n>` (amount is what you spend; chips convert in threes)
+- `/blackjack bet:<chips>`: fresh deck each hand, dealer stands on 17, blackjack pays 3:2, double allowed, no splits
+- `/rps bet:<chips> pick:<rock|paper|scissors>`: win pays 1:1, a tie returns the bet
 
 **Admins** (anyone with Manage Server)
 - `/link @user lichessName` and `/unlink @user`
