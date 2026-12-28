@@ -217,6 +217,11 @@ try {
   r = await cmd("pay", [o("amount", 1, 4), o("currency", "electrons"), o("lichess", "mss365")], { user: "2001", perms: NONE });
   check("/pay Electrons", text(r).includes("sent **1** e⁻"), text(r));
 
+  // history keeps transfers, starting balances and admin changes apart
+  const [srcTo, srcFloor] = await Promise.all(["mss365", "Jungle_Beetle"].map((n) => fetch(`${BASE}/history?name=${n}`).then((x) => x.json())));
+  check("history: Electrons from players are 'received'", srcTo.electrons.received === 1 && !srcTo.electrons.other, JSON.stringify(srcTo.electrons));
+  check("history: old-bot Electrons are 'start'", srcFloor.electrons.start > 0 && !srcFloor.electrons.other, JSON.stringify(srcFloor.electrons));
+
   // ---- chips: exchange, rps, blackjack ----
   const C = await import("../src/chips.js");
   const wal = async (user) => { // balances straight from /balance

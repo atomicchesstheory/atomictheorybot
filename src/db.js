@@ -37,7 +37,7 @@ export const DEFAULTS = {
 export const CURRENCIES = ["protons", "electrons"];
 export const SYM = { protons: "p⁺", electrons: "e⁻", chips: "chips" };
 export const NAME = { protons: "Protons", electrons: "Electrons", chips: "chips" };
-export const fmt = (n, cur) => `**${Number(n).toLocaleString("en-US")}** ${cur === "chips" && Number(n) === 1 ? "chip" : SYM[cur]}`;
+export const fmt = (n, cur) => `**${Number(n).toLocaleString("en-US")}** ${SYM[cur] === "chips" && Number(n) === 1 ? "chip" : SYM[cur]}`;
 
 export async function getSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings").all();
@@ -46,6 +46,7 @@ export async function getSettings(env) {
   // custom atom emojis (uploaded by the bot as app emojis) replace the p⁺ / e⁻ text
   if (s.emoji_protons) SYM.protons = s.emoji_protons;
   if (s.emoji_electrons) SYM.electrons = s.emoji_electrons;
+  if (s.emoji_chips) SYM.chips = s.emoji_chips;
   return s;
 }
 

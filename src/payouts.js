@@ -344,7 +344,8 @@ export async function historyData(env, name) {
     env.DB.prepare("SELECT display, protons, electrons, chips FROM balances WHERE acct = ?").bind(acct).first(),
     env.DB.prepare(`SELECT l.amount, l.reason, l.at, p.url, p.finished_at FROM ledger l LEFT JOIN payouts p ON p.id = l.ref
       WHERE l.acct = ? AND l.currency = 'protons' ORDER BY COALESCE(p.finished_at, l.at) DESC LIMIT 200`).bind(acct).all(),
-    env.DB.prepare(`SELECT CASE WHEN ref LIKE 'daily:%' THEN 'daily' WHEN ref LIKE 'chat:%' THEN 'chat' WHEN ref LIKE 'games:%' THEN 'games' WHEN ref LIKE 'exchange:%' THEN 'exchange' ELSE 'other' END AS src,
+    env.DB.prepare(`SELECT CASE WHEN ref LIKE 'daily:%' THEN 'daily' WHEN ref LIKE 'chat:%' THEN 'chat' WHEN ref LIKE 'games:%' THEN 'games' WHEN ref LIKE 'exchange:%' THEN 'exchange'
+        WHEN ref LIKE 'transfer:%' THEN CASE WHEN amount < 0 THEN 'sent' ELSE 'received' END WHEN ref LIKE 'floor:%' THEN 'start' WHEN ref = 'admin' THEN 'admin' ELSE 'other' END AS src,
       SUM(amount) AS amount FROM ledger WHERE acct = ? AND currency = 'electrons' GROUP BY src`).bind(acct).all(),
   ]);
   return {
@@ -358,9 +359,9 @@ export async function historyData(env, name) {
   };
 }
 
-// Upload the proton/electron atom icons (from the website) as the bot's own app emojis,
+// Upload the proton/electron/chip icons (from the website) as the bot's own app emojis,
 // usable in every server without taking server emoji slots. Runs once; ids kept in settings.
-const EMOJI_FILES = { protons: ["proton", "/assets/proton.png"], electrons: ["electron", "/assets/electron.png"] };
+const EMOJI_FILES = { protons: ["proton", "/assets/proton.png"], electrons: ["electron", "/assets/electron.png"], chips: ["chip", "/assets/chip.png"] };
 async function ensureEmojis(env, s) {
   if (!env.DISCORD_TOKEN || env.DRY_RUN) return "";
   const todo = Object.keys(EMOJI_FILES).filter((c) => !s["emoji_" + c]);

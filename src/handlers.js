@@ -178,7 +178,7 @@ const COMMANDS = {
     const r = await exchange(env, a, o.to, o.amount, "Discord");
     if (r.error) return reply(r.balance ? `You only have ${o.to === "chips" ? fmt(r.balance.electrons, "electrons") : fmt(r.balance.chips, "chips")}.` : r.error, true);
     const got = o.to === "chips" ? `${fmt(-r.electrons, "electrons")} → ${fmt(r.chips, "chips")}` : `${fmt(-r.chips, "chips")} → ${fmt(r.electrons, "electrons")}`;
-    const kept = o.to === "electrons" && -r.chips < o.amount ? `\n-# Chips convert in ${RATE}s, so the extra ${o.amount + r.chips} stayed as chips.` : "";
+    const kept = o.to === "electrons" && -r.chips < o.amount ? `\n-# ${SYM.chips} convert in ${RATE}s, so the extra ${o.amount + r.chips} stayed with you.` : "";
     return reply(`🔄 ${got}. You now have ${fmt(r.balance.electrons, "electrons")} and ${fmt(r.balance.chips, "chips")}.${kept}`);
   },
 
@@ -188,7 +188,7 @@ const COMMANDS = {
     const r = await playRps(env, a.acct, o.bet, o.pick);
     const b = await getBalance(env, a.acct);
     if (!r) return reply(noChips(b), true);
-    const head = r.delta > 0 ? `**You win ${r.delta.toLocaleString("en-US")}!**` : r.delta < 0 ? `**You lose ${(-r.delta).toLocaleString("en-US")}.**` : "**Tie.** Your bet is returned.";
+    const head = r.delta > 0 ? `**You win ${r.delta.toLocaleString("en-US")} ${SYM.chips}!**` : r.delta < 0 ? `**You lose ${(-r.delta).toLocaleString("en-US")} ${SYM.chips}.**` : "**Tie.** Your bet is returned.";
     return reply({ embeds: [{ color: r.delta > 0 ? 0x23a55a : r.delta < 0 ? 0xda373c : 0x80848e, title: "Rock paper scissors",
       description: `<@${caller(i).id}> ${RPS[o.pick]} vs ${RPS[r.bot]} Bot\n${head}\nYou have ${fmt(b.chips, "chips")}.` }] });
   },
@@ -347,7 +347,7 @@ async function adjust(i, env, sign) {
   return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} ${label}${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
 }
 
-const noChips = (b) => `You only have ${fmt(b.chips, "chips")}. Get more with \`/exchange\` (1 Electron = ${RATE} chips).`;
+const noChips = (b) => `You only have ${fmt(b.chips, "chips")}. Get more with \`/exchange\` (1 ${SYM.electrons} = ${RATE} ${SYM.chips}).`;
 
 const BJ_RESULT = {
   blackjack: "Blackjack!", win: "You win!", dealer_bust: "Dealer busts, you win!",
@@ -358,11 +358,11 @@ async function handMessage(env, h) {
   const show = (cards) => cards.map((c) => `\`${c}\``).join(" ");
   const b = await getBalance(env, h.acct);
   const net = h.payout - h.stake;
-  const outcome = live ? "" : `\n\n**${BJ_RESULT[h.result]}** ${net > 0 ? `+${net.toLocaleString("en-US")} chips.` : net < 0 ? `-${(-net).toLocaleString("en-US")} chips.` : ""}\nYou have ${fmt(b.chips, "chips")}.`;
+  const outcome = live ? "" : `\n\n**${BJ_RESULT[h.result]}** ${net > 0 ? `+${net.toLocaleString("en-US")} ${SYM.chips}.` : net < 0 ? `-${(-net).toLocaleString("en-US")} ${SYM.chips}.` : ""}\nYou have ${fmt(b.chips, "chips")}.`;
   const btn = (action, label, style, disabled = false) => ({ type: 2, style, label, custom_id: `bj:${action}:${h.id}:${h.step}`, disabled });
   return {
     embeds: [{
-      title: `Blackjack · bet ${h.stake.toLocaleString("en-US")}`,
+      title: `Blackjack · bet ${h.stake.toLocaleString("en-US")} ${SYM.chips}`,
       color: live ? 0x5865f2 : net > 0 ? 0x23a55a : net < 0 ? 0xda373c : 0x80848e,
       description: `<@${h.discord_id}>: ${show(h.player)} (**${handValue(h.player).total}**)\nDealer: ${live ? `${show(h.dealer.slice(0, 1))} \`??\`` : `${show(h.dealer)} (**${handValue(h.dealer).total}**)`}${outcome}`,
     }],
