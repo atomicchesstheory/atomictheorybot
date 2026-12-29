@@ -362,6 +362,7 @@ try {
     check("income: trying the post again never pays twice", (await chipsOf("inca")) === after[0] && (await INC()) === "");
     await sleep(500);
     const out = log.slice(said);
+    check("income: the how-it-works post goes out once, however often this runs", log.split("How to earn daily chip income").length === 2, log.split("How to earn daily chip income").length - 1);
     check("income: wins from after midnight wait for the next day; the post lists everyone paid", /Chip income · /.test(out) && /inca\*\* \+19 [^\n]*Minefield #1–2\)/.test(out) && /incb\*\*[^\n]*\+15 /.test(out) && /<@77002> \+6 /.test(out) && /\(3 players\)/.test(runs.join()) && out.includes("https://atomicchesstheory.com/bet-history"), [runs, (out.match(/\[dry\] POST[^\n]*/) || [])[0]]);
   }
   // ---- the Graphs tab: saved once a day, adds up to the balances

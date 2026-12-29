@@ -48,7 +48,47 @@ export async function payIncome(env, day, before) {
   return res[0].meta.changes === 1;
 }
 
+// Posted once, ever: how the income works. Claimed before posting, so two runs can't both post it.
+async function postIntro(env, s) {
+  if (!s.income_channel || s.income_intro) return;
+  const claim = await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('income_intro', 'posting')").run();
+  if (!claim.meta.changes) return;
+  const next = Math.floor(nextDayStart() / 1000);
+  try {
+    const m = await api(env, "POST", `/channels/${s.income_channel}/messages`, {
+      allowed_mentions: { parse: [] },
+      embeds: [{
+        title: "How to earn daily chip income",
+        url: "https://atomicchesstheory.com/bet-history",
+        description: `Land one of the **10 biggest wins ever** in any of these games and you get free chips every day:
+**Poker · Chain Reaction · Minefield · Blackjack · Roulette**
+
+**What each spot pays per day**
+🥇 #1: 10 ${SYM.chips}
+🥈 #2: 9 ${SYM.chips}
+🥉 #3: 8 ${SYM.chips}
+…and so on, down to 1 ${SYM.chips} for #10
+
+**How it works**
+• Each game has its own top 10, and you're paid for **every** spot you hold.
+• You keep earning from a spot until someone beats it.
+• There's nothing to claim. Chips are added every day at <t:${next}:t>, and the results are posted here.
+
+The first payout is <t:${next}:R>.
+
+[Place a bet](https://atomicchesstheory.com/wagers) · [See the top 10s and who's earning right now](https://atomicchesstheory.com/bet-history)`,
+        color: 0xf5a524,
+      }],
+    });
+    await setSetting(env, "income_intro", (m && m.id) || "posted");
+  } catch (e) { // let the next run try again
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'income_intro'").run();
+    await setSetting(env, "income_error", "intro: " + String(e.message).slice(0, 480));
+  }
+}
+
 export async function dailyChipIncome(env, s) {
+  await postIntro(env, s);
   const due = dayStart(), last = Number(s.income_last || 0);
   if (last >= due) return "";
   if (!last) { // just switched on: the first payout is at the end of today
