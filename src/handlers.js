@@ -5,7 +5,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM,
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { exchange, WORTH, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
-import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, TICKET } from "./croupier.js";
+import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, lotteryPlayers, TICKET } from "./croupier.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -228,9 +228,12 @@ const COMMANDS = {
       const n = await lotteryInfo(env, undefined, a.acct);
       return reply(`🎟️ <@${me.id}> bought **${count}** ticket${count === 1 ? "" : "s"} and now has **${n.mine}** of ${n.tickets}. Pot: ${fmt(n.pot, "chips")}. Drawing <t:${draws}:R>.`);
     }
-    const n = await lotteryInfo(env, undefined, a.acct);
+    const [n, who] = await Promise.all([lotteryInfo(env), lotteryPlayers(env)]);
+    const lines = who.slice(0, 50).map((p) => `${String(p.name).replace(/[\\*_~`|<>]/g, "\\$&")}: **${p.tickets}** ticket${p.tickets === 1 ? "" : "s"}, **${Math.round((1000 * p.tickets) / n.tickets) / 10}%** chance`);
+    if (who.length > 50) lines.push(`and ${who.length - 50} more`);
+    if (!who.length) lines.push("No tickets sold yet today.");
     return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `Pot: ${fmt(n.pot, "chips")} from **${n.players}** player${n.players === 1 ? "" : "s"} (the winner gets ${fmt(n.prize, "chips")} after the 2% rake)
-<@${me.id}> has **${n.mine}** ticket${n.mine === 1 ? "" : "s"}${n.mine ? `, a **${Math.round((1000 * n.mine) / n.tickets) / 10}%** chance` : ""}
+${lines.join("\n")}
 Drawing <t:${draws}:R>. Buy tickets with \`/lottery buy\` (${TICKET} each).` }] });
   },
 

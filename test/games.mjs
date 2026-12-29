@@ -81,6 +81,7 @@ try {
   r = await cmd("lottery", sub("info"), "9002");
   check("lottery: info is posted for everyone", !r.data.flags, text(r));
   check("lottery: pot, prize after rake and odds", text(r).includes("**250**") && text(r).includes("**245**") && text(r).includes("**20%**"), text(r));
+  check("lottery: info lists everyone with tickets, most first", /\*\*40\*\* tickets, \*\*80%\*\*[^]*\*\*10\*\* tickets, \*\*20%\*\*/.test(text(r)), text(r));
   await fetch(BASE + "/__test/lottery"); await sleep(800);
   check("lottery: nothing is drawn before midnight", (await chipsD("9001")) + (await chipsD("9002")) === 750);
   r = await cmd("config", sub("lottery", o("channel", "777", 7)), "9001", "32"); await sleep(800);
@@ -89,6 +90,8 @@ try {
   await fetch(BASE + "/__test/lottery"); await sleep(1500); await fetch(BASE + "/__test/lottery"); await sleep(800);
   const [a1, a2] = [await chipsD("9001"), await chipsD("9002")];
   check("lottery: one winner gets pot minus 2%, paid exactly once", a1 + a2 === 750 + 245 && (a1 === 545 || a2 === 695), [a1, a2]);
+  r = await cmd("lottery", sub("info"), "9002");
+  check("lottery: the winner has one free ticket for the next day", text(r).includes("from **1** player") && text(r).includes("**1** ticket, **100%**") && log.includes("Plus a free ticket"), text(r));
   check("lottery: countdown, spinning names, then the winner", /Drawing in \*\*1\*\*/.test(log) && /🎰 \*\*u900/.test(log) && (log.match(/Lottery winner/g) || []).length === 1 && (log.match(/daily lottery is open/g) || []).length === 1);
 
   // ---- website sign-in and games

@@ -130,6 +130,10 @@ export async function buyTickets(env, { acct, name, discordId }, count) {
   return res[1].meta.changes === 1;
 }
 
+// Everyone holding tickets, most first.
+export const lotteryPlayers = async (env, day = dayKey()) =>
+  (await env.DB.prepare("SELECT MAX(name) AS name, SUM(tickets) AS tickets FROM lottery_tickets WHERE day = ? GROUP BY acct ORDER BY tickets DESC, name").bind(day).all()).results;
+
 // Draw one finished day. The day is the primary key, so it can only ever be paid once.
 export async function drawDay(env, day) {
   const { results } = await env.DB.prepare("SELECT acct, MAX(name) AS name, MAX(discord_id) AS discord_id, SUM(tickets) AS tickets FROM lottery_tickets WHERE day = ? GROUP BY acct ORDER BY acct").bind(day).all();
@@ -143,6 +147,9 @@ export async function drawDay(env, day) {
       .bind(day, win.acct, win.name, win.discord_id, win.tickets, tickets, results.length, pot, prize, now), // fails (and pays nothing) if this day was already drawn
     env.DB.prepare("INSERT INTO balances (acct, display, chips) VALUES (?, ?, ?) ON CONFLICT(acct) DO UPDATE SET chips = chips + excluded.chips").bind(win.acct, win.name, prize),
     env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES (?, 'chips', ?, 'won the lottery', ?, ?)").bind(win.acct, prize, "lottery:" + day, now),
+    // the winner starts the new day with a free ticket (the house puts its chips in the pot). Not for a
+    // lone player, or one free ticket would keep winning itself another every day.
+    ...(results.length > 1 ? [env.DB.prepare("INSERT INTO lottery_tickets (day, acct, name, discord_id, tickets, at) VALUES (?, ?, ?, ?, 1, ?)").bind(dayKey(now), win.acct, win.name, win.discord_id, now)] : []),
   ]);
   return true;
 }
@@ -161,7 +168,7 @@ async function postDraw(env, ch, d) {
     await wait(env, 2200);
   } catch (e) { console.error("lottery animation", e.message); }
   const odds = (100 * d.won_with) / d.tickets, rake = d.pot - d.prize;
-  await edit("🎉 Lottery winner", `${head}\n\n🏆 **${esc(d.name)}**${d.discord_id ? ` <@${d.discord_id}>` : ""} wins ${fmt(d.prize, "chips")}!\n-# ${n(d.won_with)} ticket${d.won_with === 1 ? "" : "s"}, a ${odds < 1 ? odds.toFixed(1) : Math.round(odds)}% chance${rake ? ` · 2% rake: ${n(rake)}` : ""}`, 0x23a55a);
+  await edit("🎉 Lottery winner", `${head}\n\n🏆 **${esc(d.name)}**${d.discord_id ? ` <@${d.discord_id}>` : ""} wins ${fmt(d.prize, "chips")}!\n-# ${n(d.won_with)} ticket${d.won_with === 1 ? "" : "s"}, a ${odds < 1 ? odds.toFixed(1) : Math.round(odds)}% chance${rake ? ` · 2% rake: ${n(rake)}` : ""}${d.players > 1 ? "\n🎟️ Plus a free ticket for the next lottery" : ""}`, 0x23a55a);
 }
 
 // Do whatever is due, and return when to wake up next.
@@ -176,7 +183,7 @@ async function lotteryTick(env, storage) {
     for (const d of draws) if (now - d.at > 864e5 || (await say("lottery result", () => postDraw(env, ch, d)))) await env.DB.prepare("UPDATE lottery_draws SET posted = 1 WHERE day = ?").bind(d.day).run();
     if ((await storage.get("opened")) !== today + ch && (await say("lottery open", async () => {
       const i = await lotteryInfo(env);
-      await api(env, "POST", `/channels/${ch}/messages`, embed("🎟️ The daily lottery is open", `Tickets are ${fmt(TICKET, "chips")} each: \`/lottery buy\`\nOne ticket wins the whole pot (minus a 2% rake), so more tickets means better odds.${i.pot ? `\nPot so far: ${fmt(i.pot, "chips")}` : ""}\n\nDrawing ${stamp(next, "R")} (${stamp(next, "t")}).`, 0x5865f2));
+      await api(env, "POST", `/channels/${ch}/messages`, embed("🎟️ The daily lottery is open", `Tickets are ${fmt(TICKET, "chips")} each: \`/lottery buy\`\nOne ticket wins the whole pot (minus a 2% rake), so more tickets means better odds. The winner also gets a free ticket for the next day.${i.pot ? `\nPot so far: ${fmt(i.pot, "chips")}` : ""}\n\nDrawing ${stamp(next, "R")} (${stamp(next, "t")}).`, 0x5865f2));
     }))) await storage.put("opened", today + ch);
     if (now >= next - WARN_MS && (await storage.get("warned")) !== today && (await say("lottery warning", async () => {
       const i = await lotteryInfo(env);
