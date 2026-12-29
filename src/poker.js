@@ -211,6 +211,13 @@ export function showCards(t, seat) {
   return true;
 }
 
+// Take the finished hand off the table: the winner, the board and the cards.
+export function clearLast(t) {
+  if (t.hand) return;
+  t.last = null;
+  for (const s of t.seats) if (s) { s.in = false; s.cards = null; }
+}
+
 // What one viewer may see: everyone's cards stay hidden except their own and a showdown's.
 export function viewOf(t, acct) {
   const h = t.hand, me = t.seats.findIndex((s) => s && acct && s.acct === acct);

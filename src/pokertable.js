@@ -3,14 +3,14 @@
 // down and come back when they get up; both moves are recorded under a unique id
 // (chip_moves), so a crash or retry can never pay twice or lose a stack.
 
-import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards, stakes, SEATS } from "./poker.js";
+import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards, clearLast, stakes, SEATS } from "./poker.js";
 import { readSession } from "./session.js";
 import { getBalance } from "./db.js";
 import { recordHand } from "./bets.js";
 import { EMOTES, Limits, sendAll, tidy, addMessage, SLOW } from "./room.js";
 
 export const TABLES = [1, 2, 3];
-const TURN_MS = 30000, AWAY_MS = 180000;
+const TURN_MS = 30000, AWAY_MS = 180000, LAST_MS = 60000; // a finished hand stays up for a minute if no new one starts
 
 // Move chips between a balance and a table exactly once per id. Returns true if it happened now.
 export async function moveChips(env, id, acct, amount, reason) {
@@ -53,6 +53,7 @@ export class PokerTable {
     if (this.ctx.getWebSockets().length > 200) return new Response("Table is full of watchers", { status: 503 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
+    if (this.lastIsOld()) await this.update();
     this.sendView(server);
     try { server.send(JSON.stringify({ t: "chat", all: this.chat })); } catch {}
     return new Response(null, { status: 101, webSocket: client });
@@ -134,11 +135,17 @@ export class PokerTable {
       const moved = await this.env.DB.prepare("SELECT 1 FROM chip_moves WHERE id = ?").bind(id).first().catch(() => null);
       if (moved) this.m.owed[id + ":back"] = { acct: who.acct, amount: buy };
     }
-    if (ok) this.t.seats[seat] = newSeat(who.acct, who.name, buy);
+    if (ok) {
+      const { hand, last } = this.t;
+      if (!hand && last && (last.won[seat] || last.shown[seat])) clearLast(this.t); // that result belonged to whoever sat here before
+      this.t.seats[seat] = newSeat(who.acct, who.name, buy);
+    }
     await this.update();
     if (!ok) return this.err(ws, failed ? "That didn't go through. Try again." : "You don't have enough chips.");
     return this.sendBalance(who.acct);
   }
+
+  lastIsOld() { const { hand, last } = this.t; return !hand && !!last && Date.now() - (last.at || Date.now()) >= LAST_MS * this.speed; }
 
   // ---- the clock. Everything that should happen by now, happens here.
   async update() {
@@ -148,6 +155,7 @@ export class PokerTable {
       if (act(t, i, "check")) act(t, i, "fold");
       s.out = true; s.auto = true; s.outAt = now;
     }
+    if (this.lastIsOld()) clearLast(t);
     const gone = new Set();
     if (!t.hand) {
       // someone who isn't connected sits out (and gets their chips back if they don't return)
@@ -191,6 +199,7 @@ export class PokerTable {
     const m = this.m, now = Date.now(), times = [];
     if (this.t.hand) times.push(m.deadline);
     if (m.nextAt) times.push(m.nextAt);
+    if (!this.t.hand && this.t.last) times.push((this.t.last.at || now) + LAST_MS * this.speed);
     if (!this.t.hand) for (const s of this.t.seats) if (s && s.out) times.push((s.outAt || now) + AWAY_MS * this.speed);
     if (Object.keys(m.owed).length || Object.keys(m.buys).length) times.push(now + 10000);
     await this.ctx.storage.put({ t: this.t, m });

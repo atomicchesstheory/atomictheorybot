@@ -285,9 +285,30 @@ try {
   }
   await fund("ann", 50 + (100 - 50 - ann.state.seats[0].stack - ann.state.seats[0].bet)); await fund("bob", 50 + (100 - 50 - ann.state.seats[1].stack - ann.state.seats[1].bet));
   ann.send({ t: "leave" }); bob.ws.close();
+  await until(() => !eve.state.hand && eve.state.last);
+  {
+    const won = Number(Object.keys(eve.state.last.won)[0]);
+    await until(() => !eve.state.seats[won], 45000);
+    check("poker: an old result comes off the table by itself", await until(() => !eve.state.last, 8000), eve.state.last);
+    const fresh = await join(null);
+    check("poker: people who arrive later don't see it either", !!fresh.state && !fresh.state.last, fresh.state); fresh.ws.close();
+  }
   await until(() => !eve.state.seats.some(Boolean), 45000); await sleep(400);
   const [fa, fb] = [await chipsOf("ann"), await chipsOf("bob")];
   check("poker: leaving mid-hand folds, a closed tab gets its chips back", fa + fb === 200 && fa <= 100, [fa, fb]);
+  { // someone new in the winner's seat doesn't inherit the "+2"
+    await fund("ann", 100); await fund("cat", 100); await fund("neo", 100);
+    const neo = await join("neo");
+    ann.send({ t: "sit", seat: 0, buy: 50 }); cat.send({ t: "sit", seat: 1, buy: 50 });
+    await until(() => ann.state.hand && (ann.state.options || cat.state.options));
+    const f = ann.state.options ? ann : cat, w = f === ann ? cat : ann, seat = w.state.me;
+    f.send({ t: "leave" }); w.send({ t: "leave" });
+    await until(() => !eve.state.seats.some(Boolean));
+    const kept = !!(eve.state.last && eve.state.last.won[seat]);
+    neo.send({ t: "sit", seat, buy: 50 }); await until(() => eve.state.seats[seat]);
+    check("poker: a new player in the winner's seat doesn't get their result", kept && eve.state.seats[seat].name === "neo" && !eve.state.last, [kept, eve.state]);
+    neo.send({ t: "leave" }); await until(() => !eve.state.seats.some(Boolean)); neo.ws.close();
+  }
   const lob = await fetch(BASE + "/poker", { headers: { Origin: ORIGIN } }).then((x) => x.json());
   check("poker: lobby lists 3 tables with their stakes", JSON.stringify(lob.tables.map((x) => Object.values(x.stakes).join("/"))) === '["1/2/20/100","2/4/40/200","3/6/60/300"]', lob);
   { // table 3 enforces its own buy-in
