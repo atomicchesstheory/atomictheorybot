@@ -34,6 +34,17 @@ export const COMMANDS = [
       { type: 3, name: "pick", description: "Your move", required: true,
         choices: [{ name: "🪨 Rock", value: "rock" }, { name: "📄 Paper", value: "paper" }, { name: "✂️ Scissors", value: "scissors" }] }] },
 
+  { name: "roulette", description: "Bet chips on the next roulette spin (everyone in the channel plays the same wheel)", ...GUILD_ONLY,
+    options: [{ type: 4, name: "bet", description: "Chips to bet", required: true, min_value: 1, max_value: 500 },
+      { type: 3, name: "on", description: "Red, black, odd... (or use number)", required: false,
+        choices: [["🔴 Red (pays 1:1)", "red"], ["⚫ Black (1:1)", "black"], ["Odd (1:1)", "odd"], ["Even (1:1)", "even"], ["1 to 18 (1:1)", "low"], ["19 to 36 (1:1)", "high"],
+          ["1st dozen, 1-12 (2:1)", "d1"], ["2nd dozen, 13-24 (2:1)", "d2"], ["3rd dozen, 25-36 (2:1)", "d3"]].map(([name, value]) => ({ name, value })) },
+      { type: 3, name: "number", description: "One number, 0, 00 or 1-36 (pays 35:1)", required: false, max_length: 2 }] },
+  { name: "lottery", description: "The daily chips lottery, drawn at midnight Central", ...GUILD_ONLY,
+    options: [{ type: 1, name: "buy", description: "Buy tickets (5 chips each)",
+        options: [{ type: 4, name: "tickets", description: "How many tickets", required: true, min_value: 1, max_value: 500 }] },
+      { type: 1, name: "info", description: "Today's pot, your tickets and your odds" }] },
+
   { name: "link", description: "Link a member to their Lichess account (shows their coins in Discord)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [user("The Discord member"), { type: 3, name: "lichess", description: "Their Lichess username", required: true }] },
   { name: "unlink", description: "Remove a member's Lichess link", default_member_permissions: ADMIN, ...GUILD_ONLY,
@@ -60,6 +71,8 @@ export const COMMANDS = [
     options: [
       { type: 1, name: "show", description: "Show the current settings" },
       { type: 1, name: "channel", description: "Where tournament results and payouts are posted",
+        options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
+      { type: 1, name: "lottery", description: "Where the daily lottery is announced and drawn",
         options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
       { type: 1, name: "prizes", description: "Fallback Protons per place when a tournament lists no TC prizes",
         options: [{ type: 3, name: "places", description: "Comma list; 15x7 means 15 for the next 7 places", required: true },

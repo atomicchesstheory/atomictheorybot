@@ -13,6 +13,17 @@ binding = "DB"
 database_name = "atomictheorybot"
 database_id = "31e92ab1-ee95-4c38-ae48-1fd64e942ef3"
 
+# Live parts: poker tables, and the clock for roulette and the lottery.
+[[durable_objects.bindings]]
+name = "POKER"
+class_name = "PokerTable"
+[[durable_objects.bindings]]
+name = "CROUPIER"
+class_name = "Croupier"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PokerTable", "Croupier"]
+
 # Public values only. The bot token is a secret: npx wrangler secret put DISCORD_TOKEN
 [vars]
 APP_ID = "1581486643632803903"

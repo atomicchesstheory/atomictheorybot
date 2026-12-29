@@ -7,7 +7,9 @@
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute atomictheorybot --remote --file=schema.sql",
     "db:init:local": "wrangler d1 execute atomictheorybot --local --file=schema.sql",
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "test:games": "node test/games.mjs",
+    "test:poker": "node test/poker.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

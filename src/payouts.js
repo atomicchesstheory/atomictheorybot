@@ -11,6 +11,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDa
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
 import { laddersOf, titleFor } from "./titles.js";
 import { dailyElectronSummary } from "./chat.js";
+import { croupier } from "./croupier.js";
 
 const MEDAL = ["🥇", "🥈", "🥉"];
 export const esc = (s) => String(s).replace(/([\\_*~`|>])/g, "\\$1");
@@ -260,6 +261,9 @@ export async function scan(env, { forceGames = false } = {}) {
       } catch (e) { log.push(`error on ${ref.key}: ${e.message}`); }
     }
   }
+
+  // 6. make sure the lottery's clock is running
+  try { await croupier(env, "lottery").fetch("https://do/lottery"); } catch (e) { log.push("lottery: " + e.message); }
 
   // 5. once a day: Electrons summary post
   try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); await setSetting(env, "summary_error", String(e.message).slice(0, 500)); }

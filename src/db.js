@@ -20,6 +20,7 @@ export const DEFAULTS = {
   chat_cursors: "{}",
   titles_on: "1",
   proton_cap: "1000",    // most Protons printed per calendar year (0 = no limit)
+  lottery_channel: "",   // where the daily lottery is announced and drawn
   electron_channel: "",  // where the daily Electrons summary is posted
   summary_hour: "6",     // UTC hour of the daily summary (6 = midnight US Central)
   titles_protons: "10:Wood Proton,50:Bronze Proton,100:Silver Proton,250:Gold Proton,500:Platinum Proton,1000:Diamond Proton",
@@ -153,6 +154,9 @@ export function mergeStmts(env, fromAcct, toAcct, display, asName = null) {
     env.DB.prepare("INSERT INTO balances (acct, display) VALUES (?, ?) ON CONFLICT(acct) DO UPDATE SET display = excluded.display").bind(toAcct, display),
     env.DB.prepare("DELETE FROM balances WHERE acct = ?").bind(fromAcct),
     env.DB.prepare("UPDATE blackjack SET acct = ? WHERE acct = ? AND status = 'active'").bind(toAcct, fromAcct), // a hand in progress pays the new account
+    env.DB.prepare("UPDATE roulette_bets SET acct = ? WHERE acct = ? AND spin_id IN (SELECT id FROM roulette_spins WHERE status <> 'done')").bind(toAcct, fromAcct),
+    env.DB.prepare("UPDATE lottery_tickets SET acct = ? WHERE acct = ? AND day NOT IN (SELECT day FROM lottery_draws)").bind(toAcct, fromAcct),
+    env.DB.prepare("UPDATE OR IGNORE rounds SET acct = ? WHERE acct = ? AND status = 'active'").bind(toAcct, fromAcct),
     asName
       ? env.DB.prepare("UPDATE ledger SET acct = ?, reason = COALESCE(reason, '') || ? WHERE acct = ?").bind(toAcct, ` (as ${asName})`, fromAcct)
       : env.DB.prepare("UPDATE ledger SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),

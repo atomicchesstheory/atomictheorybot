@@ -112,3 +112,34 @@ CREATE TABLE IF NOT EXISTS blackjack (
   at         INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS blackjack_active ON blackjack (discord_id) WHERE status = 'active';
+
+-- website games against the house (Chain Reaction, Minefield); step guards against acting twice
+CREATE TABLE IF NOT EXISTS rounds (
+  id TEXT PRIMARY KEY, acct TEXT NOT NULL, game TEXT NOT NULL, bet INTEGER NOT NULL,
+  state TEXT NOT NULL, status TEXT NOT NULL, payout INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS rounds_active ON rounds (acct, game) WHERE status = 'active';
+
+-- chips moved on and off poker tables; the id makes every move happen exactly once
+CREATE TABLE IF NOT EXISTS chip_moves (id TEXT PRIMARY KEY, acct TEXT NOT NULL, amount INTEGER NOT NULL, at INTEGER NOT NULL);
+
+-- roulette in Discord: one open spin per channel
+CREATE TABLE IF NOT EXISTS roulette_spins (
+  id TEXT PRIMARY KEY, channel TEXT NOT NULL, token TEXT NOT NULL, status TEXT NOT NULL, result TEXT, closes_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS roulette_open ON roulette_spins (channel) WHERE status = 'open';
+CREATE TABLE IF NOT EXISTS roulette_bets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, spin_id TEXT NOT NULL, discord_id TEXT NOT NULL, acct TEXT NOT NULL, name TEXT,
+  pick TEXT NOT NULL, amount INTEGER NOT NULL, payout INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS roulette_bets_spin ON roulette_bets (spin_id);
+
+-- daily lottery (day = US Central date); one draw per day, so it can't pay twice
+CREATE TABLE IF NOT EXISTS lottery_tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, acct TEXT NOT NULL, name TEXT, discord_id TEXT, tickets INTEGER NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lottery_tickets_day ON lottery_tickets (day);
+CREATE TABLE IF NOT EXISTS lottery_draws (
+  day TEXT PRIMARY KEY, acct TEXT NOT NULL, name TEXT, discord_id TEXT, won_with INTEGER NOT NULL, tickets INTEGER NOT NULL, players INTEGER NOT NULL,
+  pot INTEGER NOT NULL, prize INTEGER NOT NULL, posted INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+);

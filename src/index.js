@@ -8,7 +8,16 @@ import { scan, leaderboardData, historyData } from "./payouts.js";
 import { scanChat, creditChat } from "./chat.js";
 import { syncTitles } from "./titles.js";
 import { getSettings } from "./db.js";
-import { exchangeEndpoint } from "./chips.js";
+import { exchangeFromSite } from "./chips.js";
+import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
+import { wager } from "./wagers.js";
+import { TABLES } from "./pokertable.js";
+import { croupier } from "./croupier.js";
+
+export { PokerTable } from "./pokertable.js";
+export { Croupier } from "./croupier.js";
+
+const table = (env, n) => env.POKER.get(env.POKER.idFromName("table" + n));
 
 export default {
   async fetch(request, env, ctx) {
@@ -23,7 +32,14 @@ export default {
       return new Response(JSON.stringify(await historyData(env, url.searchParams.get("name") || "")), { headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
     }
-    if (url.pathname === "/exchange") return exchangeEndpoint(request, env); // website: swap Electrons and chips
+    // website: swap Electrons and chips, sign in for the games, play them
+    if (url.pathname === "/exchange") return siteEndpoint(request, env, (body) => exchangeFromSite(request, env, body));
+    if (url.pathname === "/session") return siteEndpoint(request, env, (body) => openSession(request, env, body));
+    if (url.pathname === "/wager") return siteEndpoint(request, env, async (body) => wager(env, await sessionOf(request, env), body));
+    if (url.pathname === "/poker") return siteEndpoint(request, env, async () => ({ tables: await Promise.all(TABLES.map(async (n) => ({ n, ...(await (await table(env, n).fetch("https://do/info")).json()) }))) }), "GET");
+    const pt = url.pathname.match(/^\/poker\/(\d)$/);
+    if (pt && TABLES.includes(Number(pt[1]))) return originOk(request, env) ? table(env, pt[1]).fetch(request) : new Response("Forbidden", { status: 403 });
+    if (env.DRY_RUN && url.pathname === "/__test/lottery") return croupier(env, "lottery").fetch("https://do/lottery?now=1"); // local tests only
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }

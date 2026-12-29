@@ -1,0 +1,203 @@
+// End-to-end tests for roulette, the lottery, the website games and live poker, against a
+// local `wrangler dev`. Uses its own port and database, so it can run next to run.mjs.
+import { spawn, execSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { writeFileSync, rmSync } from "node:fs";
+import * as W from "../src/wagers.js";
+import * as C from "../src/croupier.js";
+
+const PORT = 8796, BASE = `http://127.0.0.1:${PORT}`, DIR = ".wrangler/games", ENV = ".dev.vars.games", ORIGIN = "https://atomicchesstheory.com";
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+writeFileSync(ENV, `PUBLIC_KEY=${publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex")}\nDRY_RUN=1\nGUILD_ID=111\n`);
+rmSync(DIR, { recursive: true, force: true });
+execSync(`npx wrangler d1 execute atomictheorybot --local --persist-to ${DIR} --file=schema.sql`, { stdio: "ignore" });
+const dev = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--inspector-port", "9341", "--persist-to", DIR, "--env-file", ENV], { shell: true });
+let log = "";
+dev.stdout.on("data", (d) => (log += d)); dev.stderr.on("data", (d) => (log += d));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+for (let k = 0; k < 60; k++) { try { if ((await fetch(BASE)).ok) break; } catch {} await sleep(500); }
+
+let fails = 0;
+const check = (name, ok, extra = "") => { console.log(`${ok ? "✔" : "✘"} ${name}${ok ? "" : "  " + (typeof extra === "string" ? extra : JSON.stringify(extra))}`); if (!ok) fails++; };
+const cmd = async (name, options = [], user = "9001", perms = "0", channel = "c1") => {
+  const ts = String(Math.floor(Date.now() / 1000)), raw = JSON.stringify({ type: 2, token: "tok", guild_id: "111", channel_id: channel, member: { permissions: perms, user: { id: user, username: "u" + user } }, data: { name, options } });
+  const r = await fetch(BASE, { method: "POST", headers: { "x-signature-ed25519": sign(null, Buffer.from(ts + raw), privateKey).toString("hex"), "x-signature-timestamp": ts }, body: raw });
+  return r.json();
+};
+const o = (name, value, type = 3) => ({ name, value, type });
+const sub = (name, ...options) => [{ type: 1, name, options }];
+const text = (r) => JSON.stringify(r.data || r);
+const sql = (q) => fetch(BASE + "/__test/sql", { method: "POST", body: q });
+const post = async (path, body, auth) => { const r = await fetch(BASE + path, { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json", ...(auth ? { Authorization: "Bearer " + auth } : {}) }, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
+const chipsOf = async (acct) => (await fetch(`${BASE}/history?name=${acct}`).then((r) => r.json())).chips_total;
+const chipsD = async (user) => Number((await cmd("balance", [], user)).data.embeds[0].fields.find((f) => f.name === "Chips").value.match(/\*\*([\d,]+)\*\*/)[1].replace(/,/g, ""));
+const fund = (acct, chips) => sql(`INSERT INTO balances (acct, display, chips) VALUES ('${acct}', '${acct}', ${chips}) ON CONFLICT(acct) DO UPDATE SET chips = ${chips}`);
+
+try {
+  // ---- odds: exact house edges
+  const edge = (pick) => C.WHEEL.reduce((a, r) => a + C.rouletteReturn(pick, r), 0) / 38;
+  check("roulette: 38 pockets, every bet keeps 5.26% for the house", C.WHEEL.length === 38 && ["red", "black", "odd", "even", "low", "high", "d1", "d2", "d3", "n0", "n00", "n17"].every((p) => Math.abs(edge(p) - 36 / 38) < 1e-9));
+  check("roulette: 0 and 00 lose outside bets and pay 35:1 straight", C.rouletteReturn("even", "0") === 0 && C.rouletteReturn("low", "00") === 0 && C.rouletteReturn("n00", "00") === 36 && C.rouletteReturn("n0", "00") === 0);
+  let live = 1, ok = true;
+  for (let k = 1; k <= W.ATOMS; k++) { live *= 1 - W.atomRisk(k - 1); if (Math.abs(live * W.chainMult(k) - 0.97) > 1e-9 || W.atomRisk(k - 1) >= 1) ok = false; }
+  check("chain reaction: 97% return wherever you stop", ok);
+  ok = true;
+  for (const b of W.BOMBS) { live = 1; for (let k = 1; k <= 16 - b; k++) { live *= (16 - b - k + 1) / (16 - k + 1); const m = W.mineMult(b, k); if (m < 50 && Math.abs(live * m - 0.97) > 1e-9) ok = false; if (m > 50) ok = false; } }
+  check("minefield: 97% return, capped at 50x", ok);
+  check("lottery: 2% rake rounded down, none for a lone player", C.lotteryPrize(1000, 5) === 980 && C.lotteryPrize(245, 2) === 241 && C.lotteryPrize(45, 3) === 45 && C.lotteryPrize(500, 1) === 500);
+
+  // ---- roulette through Discord
+  await fund("d:9001", 1000); await fund("d:9002", 1000); await fund("d:9003", 3);
+  let r = await cmd("roulette", [o("bet", 5, 4), o("on", "red")], "9003");
+  check("roulette: can't bet more than you have", text(r).includes("You only have"), text(r));
+  r = await cmd("roulette", [o("bet", 5, 4)]); const r2 = await cmd("roulette", [o("bet", 5, 4), o("on", "red"), o("number", "7")]), r3 = await cmd("roulette", [o("bet", 5, 4), o("number", "37")]);
+  check("roulette: needs exactly one valid pick", text(r).includes("Pick one") && text(r2).includes("Pick one") && text(r3).includes("0, 00 and 1 to 36"));
+  await Promise.all([cmd("roulette", [o("bet", 100, 4), o("on", "red")], "9001"), cmd("roulette", [o("bet", 50, 4), o("number", "00")], "9002")]); // both open at once: must share one spin
+  await cmd("roulette", [o("bet", 100, 4), o("on", "black")], "9001");
+  await cmd("roulette", [o("bet", 20, 4), o("on", "d1")], "9002");
+  r = await cmd("roulette", [o("bet", 10, 4), o("on", "odd")], "9002", "0", "c2");
+  check("roulette: another channel gets its own wheel", r.data.embeds && r.data.embeds[0].footer.text.startsWith("1 bet"), text(r));
+  check("roulette: bets are taken up front", (await chipsD("9001")) === 800 && (await chipsD("9002")) === 920);
+  await sleep(4500);
+  const done = [...log.matchAll(/hook PATCH \/messages\/@original (\{.*won.*lost.*|\{.*lost.*won.*|\{.*lost.*)/g)].map((m) => m[1]).pop() || "";
+  const res = (log.match(/# (🔴|⚫|🟢) (\d+)\\n\\n<@9001> 100/g) || log.match(/# (🔴|⚫|🟢) (\d+)\\n\\n<@900\d>/g) || []).pop() || "";
+  const num = (res.match(/(\d+)\\n/) || [])[1];
+  const want1 = 800 + 100 * C.rouletteReturn("red", num) + 100 * C.rouletteReturn("black", num);
+  check("roulette: red + black pays correctly for the number that came up", num != null && (await chipsD("9001")) === want1, [num, await chipsD("9001"), want1, done.slice(0, 200)]);
+  r = await cmd("roulette", [o("bet", 1, 4), o("on", "red")], "9003");
+  check("roulette: a new spin opens after the last one", !!r.data.embeds, text(r));
+
+  // ---- lottery
+  await fund("d:9001", 500); await fund("d:9002", 500);
+  r = await cmd("lottery", sub("buy", o("tickets", 40, 4)));
+  check("lottery: 40 tickets cost 200 chips", text(r).includes("now has **40** of 40") && (await chipsD("9001")) === 300, text(r));
+  r = await cmd("lottery", sub("buy", o("tickets", 61, 4)));
+  check("lottery: can't buy more than you can afford", text(r).includes("You only have") && (await chipsD("9001")) === 300, text(r));
+  await cmd("lottery", sub("buy", o("tickets", 10, 4)), "9002");
+  r = await cmd("lottery", sub("info"), "9002");
+  check("lottery: pot, prize after rake and odds", text(r).includes("**250**") && text(r).includes("**245**") && text(r).includes("**20%**"), text(r));
+  await fetch(BASE + "/__test/lottery"); await sleep(800);
+  check("lottery: nothing is drawn before midnight", (await chipsD("9001")) + (await chipsD("9002")) === 750);
+  r = await cmd("config", sub("lottery", o("channel", "777", 7)), "9001", "32"); await sleep(800);
+  check("lottery: posts the opening once a channel is set", (log.match(/POST \/channels\/777.*The daily lottery is open/g) || []).length === 1, text(r));
+  await sql("UPDATE lottery_tickets SET day = '2020-01-01'"); // as if midnight passed
+  await fetch(BASE + "/__test/lottery"); await sleep(1500); await fetch(BASE + "/__test/lottery"); await sleep(800);
+  const [a1, a2] = [await chipsD("9001"), await chipsD("9002")];
+  check("lottery: one winner gets pot minus 2%, paid exactly once", a1 + a2 === 750 + 245 && (a1 === 545 || a2 === 695), [a1, a2]);
+  check("lottery: countdown, spinning names, then the winner", /Drawing in \*\*1\*\*/.test(log) && /🎰 \*\*u900/.test(log) && (log.match(/Lottery winner/g) || []).length === 1 && (log.match(/daily lottery is open/g) || []).length === 1);
+
+  // ---- website sign-in and games
+  await fund("webby", 5000);
+  check("games need a sign-in", (await post("/wager", { action: "state" })).status === 401 && (await post("/wager", { action: "state" }, "made.up")).status === 401);
+  const S = await post("/session", { name: "WebBy" }, "test:webby"), pass = S.session;
+  check("session keeps your capitals, and only your own name", S.name === "WebBy" && (await post("/session", { name: "JakeStateFarm" }, "test:webby")).name === "webby");
+  const [pay, sg] = pass.split("."), forged = btoa(JSON.stringify({ ...JSON.parse(atob(pay)), a: "jakestatefarm" })) + "." + sg;
+  check("a tampered session is refused", (await post("/wager", { action: "state" }, forged)).status === 401);
+  const G = (b) => post("/wager", b, pass);
+  const bad = await Promise.all([0, -5, 1.5, 501, "10", null].map((bet) => G({ game: "chain", action: "start", bet })));
+  check("bad bets refused", bad.every((x) => x.status === 400) && (await G({ game: "mines", action: "start", bet: 5, bombs: 1 })).status === 400 && (await chipsOf("webby")) === 5000);
+
+  ok = true; let why = null, wins = 0, booms = 0;
+  let bal = 5000;
+  for (let g = 0; g < 30 && ok; g++) {
+    let x = await G({ game: "chain", action: "start", bet: 40 }); bal -= 40;
+    if (x.chips !== bal) { ok = false; why = x; }
+    if (g === 0) { const c = await G({ game: "chain", action: "cash", id: x.round.id, step: 0 }); check("chain: can't cash out before adding an atom", c.status === 400); const again = await G({ game: "chain", action: "start", bet: 40 }); check("chain: one round at a time", again.round.id === x.round.id && again.chips === bal); }
+    const stop = 1 + (g % 5);
+    while (x.round.active) {
+      const act = x.round.atoms >= stop ? "cash" : "add", b = { game: "chain", action: act, id: x.round.id, step: x.round.step };
+      const [p, q] = await Promise.all([G(b), G(b)]); // double-click
+      x = await G({ game: "chain", action: act, id: b.id, step: b.step }); // stale click just shows the truth
+      if (Math.abs(p.round.step - q.round.step) > 1 || x.round.step !== b.step + 1) { ok = false; why = [p, q, x]; }
+    }
+    bal += x.round.payout; x.round.payout ? wins++ : booms++;
+    if (x.chips !== bal || (x.round.payout && x.round.payout !== Math.floor(40 * W.chainMult(x.round.atoms) + 1e-9))) { ok = false; why = [x, bal]; }
+  }
+  check(`chain: 30 rounds with double-clicks balance exactly (${wins} cashed, ${booms} exploded)`, ok && wins > 0 && booms > 0, why);
+
+  ok = true; why = null; wins = 0; booms = 0; let leaked = false;
+  for (let g = 0; g < 24 && ok; g++) {
+    const bombs = W.BOMBS[g % 3];
+    let x = await G({ game: "mines", action: "start", bet: 25, bombs }); bal -= 25;
+    const order = Array.from({ length: 16 }, (_, i) => i).sort(() => Math.random() - 0.5), stop = 1 + (g % 4);
+    while (x.round.active) {
+      if (x.round.mines !== null || JSON.stringify(x).includes("state")) leaked = true;
+      const b = x.round.open.length >= stop ? { action: "cash" } : { action: "open", cell: order[x.round.open.length] };
+      const full = { game: "mines", ...b, id: x.round.id, step: x.round.step };
+      await Promise.all([G(full), G(full)]); x = await G(full);
+      if (x.round.step !== full.step + 1) { ok = false; why = x; break; }
+    }
+    bal += x.round.payout; x.round.payout ? wins++ : booms++;
+    if (x.chips !== bal || x.round.mines.length !== bombs || (x.round.payout ? x.round.open.some((c) => x.round.mines.includes(c)) : !x.round.mines.includes(x.round.hit))) { ok = false; why = [x, bal]; }
+  }
+  check(`minefield: 24 rounds balance exactly (${wins} cashed, ${booms} hit a bomb)`, ok && wins > 0 && booms > 0, why);
+  check("minefield: bomb positions never sent while playing", !leaked);
+  await post("/session", {}, "test:other").then(async (s) => { const x = await G({ game: "chain", action: "start", bet: 1 }); const y = await post("/wager", { game: "chain", action: "add", id: x.round.id, step: 0 }, s.session); check("nobody else can play your round", y.status === 404); });
+
+  // ---- live poker
+  const join = async (name) => {
+    const p = { name, state: null, errs: [], chips: null, states: [] };
+    if (name) p.pass = (await post("/session", { name }, "test:" + name)).session;
+    p.ws = new WebSocket(`ws://127.0.0.1:${PORT}/poker/1`, { headers: { Origin: ORIGIN } });
+    p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "state") { p.state = m; p.states.push(m); } else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "balance") p.chips = m.chips; };
+    await new Promise((ok, no) => { p.ws.onopen = ok; p.ws.onerror = no; });
+    p.send = (m) => p.ws.send(JSON.stringify(m));
+    if (name) p.send({ t: "auth", pass: p.pass });
+    await sleep(150);
+    return p;
+  };
+  const until = async (f, ms = 6000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (f()) return true; return false; };
+  check("poker: other websites can't connect", (await fetch(BASE + "/poker/1", { headers: { Upgrade: "websocket", Origin: "https://evil.example" } }).then((x) => x.status, () => 403)) === 403);
+  for (const p of ["ann", "bob", "cat"]) await fund(p, 200);
+  const ann = await join("ann"), bob = await join("bob"), cat = await join("cat"), eve = await join(null);
+  ann.send({ t: "sit", seat: 0, buy: 19 }); ann.send({ t: "sit", seat: 0, buy: 101 }); ann.send({ t: "sit", seat: 9, buy: 50 }); eve.send({ t: "sit", seat: 1, buy: 50 });
+  await sleep(300);
+  check("poker: buy-in must be 20 to 100, and you must be signed in", ann.errs.length === 3 && eve.errs.length === 1 && !ann.state.seats.some(Boolean), ann.errs);
+  ann.send({ t: "sit", seat: 0, buy: 100 }); ann.send({ t: "sit", seat: 2, buy: 100 });
+  await until(() => ann.chips !== null);
+  await sleep(200);
+  check("poker: buy-in leaves your balance once, one seat each", (await chipsOf("ann")) === 100 && ann.state.seats.filter(Boolean).length === 1, [await chipsOf("ann"), ann.errs]);
+  bob.send({ t: "sit", seat: 3, buy: 60 }); cat.send({ t: "sit", seat: 3, buy: 40 });
+  await sleep(300);
+  check("poker: two people can't take the same seat", (await chipsOf("bob")) + (await chipsOf("cat")) === 340 || (await chipsOf("bob")) + (await chipsOf("cat")) === 360, [bob.errs, cat.errs]);
+  const late = (await chipsOf("cat")) === 200 ? cat : bob; late.send({ t: "sit", seat: 5, buy: 50 });
+  check("poker: a hand starts by itself", await until(() => ann.state.hand), ann.state);
+  const inPlay = async () => (await chipsOf("ann")) + (await chipsOf("bob")) + (await chipsOf("cat")) + eve.state.seats.reduce((a, s) => a + (s ? s.stack : 0), 0) + (eve.state.hand ? eve.state.hand.pot : 0);
+  await sleep(200);
+  check("poker: hidden cards stay hidden", ann.state.seats.every((s, i) => !s || (i === ann.state.me) === !!s.cards || !s.inHand) && eve.state.seats.every((s) => !s || !s.cards));
+  let hands = 0, oops = null;
+  const P = [ann, bob, cat], seen = new Set();
+  const play = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(8)) for (const p of P) { const s = p.state; if (s && s.options && s.turn !== p.did) { p.did = s.turn; seen.add(s.handNo); const x = Math.random(), op = s.options; p.send({ t: "act", turn: s.turn, ...(x < 0.08 ? { a: "fold" } : x < 0.3 && op.canRaise ? { a: "raise", to: Math.min(op.maxTo, op.minTo + Math.floor(Math.random() * 5)) } : { a: op.call ? "call" : "check" }) }); } } };
+  const badErrs = P.flatMap((p) => p.errs).length;
+  await play(9000);
+  hands = seen.size; oops = P.flatMap((p) => p.errs).slice(badErrs);
+  check(`poker: ${hands} live hands without a rejected move`, hands >= 3 && !oops.length, oops);
+  await sleep(150);
+  check("poker: chips on the table + balances never change", (await inPlay()) === 600, await inPlay());
+  ann.send({ t: "act", turn: ann.state.turn, a: "raise", to: 1e9 }); ann.ws.send("garbage{"); ann.ws.send(JSON.stringify([1])); ann.send({ t: "act" });
+  // timer: nobody acts (30s, sped up 10x here) -> auto fold/check and sit out, then removed with their chips
+  check("poker: idle players are sat out, then cashed out; the last one waits", await until(() => eve.state.seats.filter(Boolean).length <= 1, 45000), eve.state.seats);
+  for (const p of P) p.send({ t: "leave" });
+  check("poker: leaving empties the table", await until(() => !eve.state.seats.some(Boolean)), eve.state.seats);
+  await sleep(400);
+  check("poker: every chip came back to the balances", (await chipsOf("ann")) + (await chipsOf("bob")) + (await chipsOf("cat")) === 600, [await chipsOf("ann"), await chipsOf("bob"), await chipsOf("cat")]);
+  // leaving mid-hand folds and returns the rest
+  await fund("ann", 100); await fund("bob", 100);
+  ann.send({ t: "sit", seat: 0, buy: 50 }); bob.send({ t: "sit", seat: 1, buy: 50 });
+  await until(() => ann.state.hand);
+  ann.send({ t: "leave" }); bob.ws.close();
+  await until(() => !eve.state.seats.some(Boolean), 45000); await sleep(400);
+  const [fa, fb] = [await chipsOf("ann"), await chipsOf("bob")];
+  check("poker: leaving mid-hand folds, a closed tab gets its chips back", fa + fb === 200 && fa < 100, [fa, fb]);
+  const lob = await fetch(BASE + "/poker", { headers: { Origin: ORIGIN } }).then((x) => x.json());
+  check("poker: lobby lists 3 tables", lob.tables.length === 3 && lob.tables[0].seats === 6);
+  check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));
+  for (const p of [...P, eve]) p.ws.close();
+} catch (e) { fails++; console.log("✘ crashed", e); } finally {
+  if (process.env.SHOWLOG) console.log(log.slice(-6000));
+  try { execSync(process.platform === "win32" ? `taskkill /T /F /PID ${dev.pid}` : `kill ${dev.pid}`, { stdio: "ignore" }); } catch {}
+  dev.kill();
+  rmSync(ENV, { force: true });
+  console.log(fails ? `${fails} failed` : "games: all passed");
+  process.exit(fails ? 1 : 0);
+}

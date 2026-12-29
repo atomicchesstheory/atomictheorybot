@@ -36,6 +36,8 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 - `/exchange to:<chips|electrons> amount:<n>` (amount is what you spend; chips convert in threes)
 - `/blackjack bet:<chips>`: fresh deck each hand, dealer stands on 17, blackjack pays 3:2, double allowed, no splits
 - `/rps bet:<chips> pick:<rock|paper|scissors>`: win pays 1:1, a tie returns the bet
+- `/roulette bet:<chips> on:<red|black|...>` or `number:<0|00|1-36>`: American wheel, everyone in the channel shares a 30-second spin
+- `/lottery buy|info`: 5 chips a ticket, drawn at midnight Central, 2% rake. Staff set the channel with `/config lottery`
 
 **Admins** (anyone with Manage Server)
 - `/link @user lichessName` and `/unlink @user`
@@ -98,3 +100,15 @@ Run these from this folder.
 ## Development
 
 `npm test` runs `wrangler dev` with a local database and a test signing key, against real Lichess and site data. It sends signed interactions, checks the replies, and runs the scheduled job. No Discord calls are made; they're only logged.
+
+## Website games
+
+The Wagers page on atomicchesstheory.com uses these endpoints:
+
+- `POST /session` trades a Lichess token for a signed 12-hour pass.
+- `POST /wager` plays Chain Reaction and Minefield (3% house edge, bets 1 to 500).
+- `GET /poker` lists the tables; `/poker/1` to `/poker/3` are live websocket tables (Durable Objects). Blinds 1/2, buy-in 20 to 100, no rake.
+
+Rules are in `src/poker.js` and `src/wagers.js`, the live table in `src/pokertable.js`, roulette and the lottery in `src/croupier.js`.
+
+Tests: `npm test`, `npm run test:games` and `npm run test:poker` (they can run at the same time).

@@ -1,7 +1,7 @@
 // Chips: play money for wagering games. Bought with Electrons and cashed back at the same
 // fixed rate. Chips have no value outside this server and can't be bought with real money.
 
-import { json } from "./discord.js";
+import { lichessFromToken } from "./session.js";
 import { getBalance } from "./db.js";
 
 export const RATE = 3; // 1 Electron = 3 chips
@@ -30,43 +30,18 @@ export async function exchange(env, { acct, display }, to, amount, where) {
 
 // ---- website endpoint -------------------------------------------------------------------
 
-const ORIGINS = ["https://atomicchesstheory.com", "https://www.atomicchesstheory.com"];
-
-// Who is this? The site signs people in with Lichess, so ask Lichess whose token it is
-// rather than trusting a name sent by the browser. The token isn't stored or logged.
-async function lichessFromToken(env, token) {
-  if (env.DRY_RUN && token.startsWith("test:")) return token.slice(5).toLowerCase(); // local tests only
-  const r = await fetch("https://lichess.org/api/token/test", {
-    method: "POST", headers: { "Content-Type": "text/plain", "User-Agent": "atomictheorybot (Discord bot; github.com/atomicchesstheory/atomictheorybot)" }, body: token,
-  });
-  if (!r.ok) throw new Error("lichess " + r.status);
-  const info = (await r.json())[token];
-  if (!info || !info.userId || (info.expires && info.expires < Date.now())) return null;
-  return String(info.userId).toLowerCase();
-}
-
-export async function exchangeEndpoint(request, env) {
-  const origin = request.headers.get("Origin") || "";
-  const allowed = ORIGINS.includes(origin) || (env.DRY_RUN && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
-  const cors = { "Access-Control-Allow-Origin": allowed ? origin : ORIGINS[0], Vary: "Origin", "Cache-Control": "no-store" };
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: { ...cors, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" } });
-  }
-  const send = (obj, status = 200) => { const r = json(obj, status); for (const [k, v] of Object.entries(cors)) r.headers.set(k, v); return r; };
-  if (request.method !== "POST") return send({ error: "POST only" }, 405);
+// POST /exchange (Authorization: Bearer <Lichess token>) { to, amount }
+export async function exchangeFromSite(request, env, body) {
   const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  if (!token || token.length > 200 || /[\s,]/.test(token)) return send({ error: "Sign in with Lichess first." }, 401);
-  let body;
-  try { body = await request.json(); } catch { return send({ error: "Bad request." }, 400); }
+  if (!token) return { status: 401, error: "Sign in with Lichess first." };
   let id;
   try { id = await lichessFromToken(env, token); }
-  catch (e) { console.error("token check: " + e.message); return send({ error: "Lichess isn't answering right now. Try again in a minute." }, 503); }
-  if (!id) return send({ error: "Your Lichess sign-in has expired. Sign out and back in, then try again." }, 401);
+  catch (e) { console.error("token check: " + e.message); return { status: 503, error: "Lichess isn't answering right now. Try again in a minute." }; }
+  if (!id) return { status: 401, error: "Your Lichess sign-in has expired. Sign out and back in, then try again." };
   const alias = await env.DB.prepare("SELECT main, main_display FROM aliases WHERE alt = ?").bind(id).first(); // alts use the main account's coins
-  const who = alias ? { acct: alias.main, display: alias.main_display } : { acct: id, display: null };
-  const r = await exchange(env, who, body && body.to, body && body.amount, "website");
-  if (r.error) return send({ error: r.error === "not enough" ? `You don't have enough ${body.to === "chips" ? "Electrons" : "chips"}.` : r.error, balance: r.balance }, 400);
-  return send({ ok: true, electrons: r.electrons, chips: r.chips, balance: r.balance });
+  const r = await exchange(env, alias ? { acct: alias.main, display: alias.main_display } : { acct: id, display: null }, body.to, body.amount, "website");
+  if (r.error) return { status: 400, error: r.error === "not enough" ? `You don't have enough ${body.to === "chips" ? "Electrons" : "chips"}.` : r.error, balance: r.balance };
+  return { ok: true, electrons: r.electrons, chips: r.chips, balance: r.balance };
 }
 
 // ---- games ------------------------------------------------------------------------------

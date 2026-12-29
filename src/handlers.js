@@ -5,6 +5,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM,
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { exchange, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
+import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, TICKET } from "./croupier.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -202,6 +203,32 @@ const COMMANDS = {
     return reply(await handMessage(env, hand));
   },
 
+  async roulette(i, env, ctx) {
+    const o = opts(i.data.options), me = caller(i), num = o.number == null ? null : String(o.number).trim();
+    if (!!o.on === (num != null)) return reply("Pick one thing to bet on: either `on` (red, black, odd...) or a `number`. You can bet again for a second pick.", true);
+    if (num != null && !WHEEL.includes(num)) return reply("The wheel has 0, 00 and 1 to 36.", true);
+    const a = await acctOfMember(env, me), pick = num != null ? "n" + num : o.on;
+    const r = await rouletteBet(env, { channel: i.channel_id || "test", token: i.token, user: me.id, acct: a.acct, name: a.display, pick, amount: o.bet });
+    if (r.error) return reply(r.error === "chips" ? noChips(await getBalance(env, a.acct)) : r.error, true);
+    if (r.opened) return reply(await spinMessage(env, r.spin));
+    ctx.waitUntil(updateSpin(env, r.spin));
+    return reply(`You're in: ${fmt(o.bet, "chips")} on **${betName(pick)}**. The wheel spins <t:${Math.ceil(r.spin.closes_at / 1000)}:R>.`, true);
+  },
+
+  async lottery(i, env) {
+    const sub = i.data.options[0], me = caller(i), a = await acctOfMember(env, me), draws = Math.floor(nextDayStart() / 1000);
+    if (sub.name === "buy") {
+      const count = opts(sub.options).tickets;
+      if (!(await buyTickets(env, { acct: a.acct, name: a.display, discordId: me.id }, count))) return reply(noChips(await getBalance(env, a.acct)) + ` Tickets are ${TICKET} each.`, true);
+      const n = await lotteryInfo(env, undefined, a.acct);
+      return reply(`🎟️ <@${me.id}> bought **${count}** ticket${count === 1 ? "" : "s"} and now has **${n.mine}** of ${n.tickets}. Pot: ${fmt(n.pot, "chips")}. Drawing <t:${draws}:R>.`);
+    }
+    const n = await lotteryInfo(env, undefined, a.acct);
+    return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `Pot: ${fmt(n.pot, "chips")} from **${n.players}** player${n.players === 1 ? "" : "s"} (the winner gets ${fmt(n.prize, "chips")} after the 2% rake)
+Your tickets: **${n.mine}**${n.mine ? `, a **${Math.round((1000 * n.mine) / n.tickets) / 10}%** chance` : ""}
+Drawing <t:${draws}:R>. Buy more with \`/lottery buy\` (${TICKET} each).` }] }, true);
+  },
+
   async pay(i, env) {
     const o = opts(i.data.options);
     if (!o.user && !o.lichess) return reply("Pick who to pay: a Discord member (user) or a Lichess username (lichess).", true);
@@ -259,6 +286,11 @@ const COMMANDS = {
     const o = opts(sub.options);
     const s = await getSettings(env);
     if (sub.name === "channel") { await setSetting(env, "channel", o.channel); return reply(`Tournament results will be posted in <#${o.channel}>.`, true); }
+    if (sub.name === "lottery") {
+      await setSetting(env, "lottery_channel", o.channel);
+      await croupier(env, "lottery").fetch("https://do/lottery?now=1");
+      return reply(`The daily lottery will be announced and drawn in <#${o.channel}>. The opening post is on its way; if it doesn't show up, give the bot permission to view and send messages there.`, true);
+    }
     if (sub.name === "prizes") {
       const list = parsePrizes(o.places);
       await setSetting(env, "prizes", o.places.replace(/\s+/g, ""));
@@ -302,6 +334,7 @@ function settingsText(s) {
   return [
     "**Atomic Theory bot settings**",
     `Results channel: ${s.channel ? `<#${s.channel}>` : "*not set — use /config channel*"}`,
+    `Lottery channel: ${s.lottery_channel ? `<#${s.lottery_channel}>` : "*not set: /config lottery*"}`,
     `Payout mode: **${s.mode}**`,
     `Default prize table (${SYM.protons}): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,
