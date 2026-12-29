@@ -39,7 +39,7 @@ export default {
     if (url.pathname === "/wager") return siteEndpoint(request, env, async (body) => wager(env, await sessionOf(request, env), body));
     if (url.pathname === "/bets") return siteEndpoint(request, env, async (body) => recentBets(env, await sessionOf(request, env), body));
     if (url.pathname === "/react") return siteEndpoint(request, env, async (body) => react(env, await sessionOf(request, env), body));
-    if (url.pathname === "/poker") return siteEndpoint(request, env, async () => ({ tables: await Promise.all(TABLES.map(async (n) => ({ n, ...(await (await table(env, n).fetch("https://do/info")).json()) }))) }), "GET");
+    if (url.pathname === "/poker") return siteEndpoint(request, env, async () => ({ tables: await Promise.all(TABLES.map(async (n) => ({ n, ...(await (await table(env, n).fetch("https://do/info/" + n)).json()) }))) }), "GET");
     const pt = url.pathname.match(/^\/poker\/(\d)$/);
     if (pt && TABLES.includes(Number(pt[1]))) return originOk(request, env) ? table(env, pt[1]).fetch(request) : new Response("Forbidden", { status: 403 });
     if (env.DRY_RUN && url.pathname === "/__test/lottery") return croupier(env, "lottery").fetch("https://do/lottery?now=1"); // local tests only

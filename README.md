@@ -108,7 +108,7 @@ The Wagers page on atomicchesstheory.com uses these endpoints:
 - `POST /session` trades a Lichess token for a signed 12-hour pass.
 - `POST /wager` plays Chain Reaction (two risk sliders) and Minefield (1 to 12 bombs): 3% house edge at every setting, bets 1 to 500.
 - `POST /bets` returns the history (last 20 per game, or last 100 of everything); `POST /react` adds a reaction.
-- `GET /poker` lists the tables; `/poker/1` to `/poker/3` are live websocket tables (Durable Objects). Blinds 1/2, buy-in 20 to 100, no rake.
+- `GET /poker` lists the tables; `/poker/1` to `/poker/3` are live websocket tables (Durable Objects). Table 1: blinds 1/2, buy-in 20 to 100. Table 2: 2/4, 40 to 200. Table 3: 3/6, 60 to 300. No rake.
 
 Rules are in `src/poker.js` and `src/wagers.js`, the live table in `src/pokertable.js`, roulette and the lottery in `src/croupier.js`.
 

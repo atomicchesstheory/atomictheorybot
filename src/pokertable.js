@@ -3,7 +3,7 @@
 // down and come back when they get up; both moves are recorded under a unique id
 // (chip_moves), so a crash or retry can never pay twice or lose a stack.
 
-import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards, SEATS, MIN_BUY, MAX_BUY } from "./poker.js";
+import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards, stakes, SEATS } from "./poker.js";
 import { readSession } from "./session.js";
 import { getBalance } from "./db.js";
 import { recordHand } from "./bets.js";
@@ -41,11 +41,12 @@ export class PokerTable {
   }
 
   async fetch(request) {
-    if (new URL(request.url).pathname.endsWith("/info")) {
+    const n = Number(new URL(request.url).pathname.match(/(\d+)$/)?.[1]); // which table this is: sets the stakes, and labels the hand history
+    if (n) { this.m.n = n; this.t.level = n; }
+    if (new URL(request.url).pathname.startsWith("/info")) {
       const seats = this.t.seats.filter(Boolean);
-      return Response.json({ players: seats.map((s) => ({ name: s.name, stack: s.stack })), seats: SEATS, playing: !!this.t.hand });
+      return Response.json({ players: seats.map((s) => ({ name: s.name, stack: s.stack })), seats: SEATS, playing: !!this.t.hand, stakes: stakes(this.t.level) });
     }
-    this.m.n = Number(new URL(request.url).pathname.split("/").pop()) || this.m.n; // which table this is, for the hand history
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a websocket", { status: 426 });
     if (this.ctx.getWebSockets().length > 200) return new Response("Table is full of watchers", { status: 503 });
     const [client, server] = Object.values(new WebSocketPair());
@@ -99,7 +100,8 @@ export class PokerTable {
 
   async sit(ws, who, seat, buy) {
     if (!Number.isInteger(seat) || seat < 0 || seat >= SEATS) return this.err(ws, "Pick a seat.");
-    if (!Number.isSafeInteger(buy) || buy < MIN_BUY || buy > MAX_BUY) return this.err(ws, `Buy in with ${MIN_BUY} to ${MAX_BUY} chips.`);
+    const { min, max } = stakes(this.t.level);
+    if (!Number.isSafeInteger(buy) || buy < min || buy > max) return this.err(ws, `Buy in with ${min} to ${max} chips.`);
     const taken = () => this.t.seats[seat] || Object.values(this.m.buys).some((b) => b.seat === seat);
     if (this.t.seats.some((s) => s && s.acct === who.acct) || Object.values(this.m.buys).some((b) => b.acct === who.acct)) return this.err(ws, "You already have a seat here.");
     if (taken()) return this.err(ws, "That seat was just taken.");

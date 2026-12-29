@@ -3,10 +3,12 @@
 
 import { newDeck } from "./chips.js";
 
-export const SEATS = 6, SB = 1, BB = 2, MIN_BUY = 20, MAX_BUY = 100;
+export const SEATS = 6;
+// Table 1 plays 1/2 blinds with a 20-100 buy-in; table 2 doubles all of that, table 3 triples it.
+export const stakes = (level = 1) => ({ sb: level, bb: 2 * level, min: 20 * level, max: 100 * level });
 const STREETS = ["preflop", "flop", "turn", "river"];
 
-export const newTable = () => ({ seats: Array(SEATS).fill(null), button: -1, handNo: 0, turn: 0, hand: null, last: null });
+export const newTable = (level = 1) => ({ level, seats: Array(SEATS).fill(null), button: -1, handNo: 0, turn: 0, hand: null, last: null });
 export const newSeat = (acct, name, stack) => ({ acct, name, stack, out: false, leaving: false, in: false, folded: false, allIn: false, bet: 0, total: 0, acted: false, cards: null, did: null });
 
 // ---- hand ranking -----------------------------------------------------------------------
@@ -55,7 +57,7 @@ export function startHand(t, deck = newDeck()) {
   if (t.hand || players.length < 2) return false;
   for (const s of t.seats) if (s) Object.assign(s, { in: false, folded: false, allIn: false, bet: 0, total: 0, acted: false, cards: null, did: null });
   t.button = players[0];
-  const headsUp = players.length === 2;
+  const { sb: SB, bb: BB } = stakes(t.level), headsUp = players.length === 2;
   const sb = headsUp ? players[0] : players[1], bb = headsUp ? players[1] : players[2];
   for (const i of players) t.seats[i].in = true;
   for (let k = 0; k < 2; k++) for (const i of players) (t.seats[i].cards = t.seats[i].cards || []).push(deck.pop());
@@ -133,7 +135,7 @@ function advance(t, from) {
     h.street++;
     h.deck.pop(); // burn
     for (let k = 0; k < (h.street === 1 ? 3 : 1); k++) h.board.push(h.deck.pop());
-    h.currentBet = 0; h.minRaise = BB;
+    h.currentBet = 0; h.minRaise = stakes(t.level).bb;
     for (const s of t.seats) if (s) { s.bet = 0; s.acted = false; if (canAct(s)) s.did = null; }
     from = t.button;
   }
@@ -189,7 +191,7 @@ export function showCards(t, seat) {
 export function viewOf(t, acct) {
   const h = t.hand, me = t.seats.findIndex((s) => s && acct && s.acct === acct);
   return {
-    handNo: t.handNo, turn: t.turn, button: t.button, me,
+    handNo: t.handNo, turn: t.turn, button: t.button, me, stakes: stakes(t.level),
     seats: t.seats.map((s, i) => s && {
       name: s.name, stack: s.stack, bet: s.bet, did: s.did, out: s.out, leaving: s.leaving, inHand: s.in, folded: s.folded, allIn: s.allIn,
       cards: i === me ? s.cards : !h && s.in && t.last && t.last.shown[i] ? t.last.shown[i].cards : null,

@@ -64,12 +64,18 @@ check("nobody's cards are public after everyone folds", !leak(P.viewOf(t, null),
 check("winner and folder can both show, once", P.showCards(t, 2) && P.showCards(t, 0) && !P.showCards(t, 0) && leak(P.viewOf(t, null), 2) && leak(P.viewOf(t, "p1"), 0) && !leak(P.viewOf(t, null), 1));
 t.seats[2] = P.newSeat("new", "new", 50); check("shown cards don't stick to whoever takes the seat next", !P.viewOf(t, null).seats[2].cards && !P.showCards(t, 2));
 
+// higher stakes
+t = table(300, 300, 300); t.level = 3; P.startHand(t);
+check("table 3: blinds 3 and 6, raises in steps of 6", t.seats[1].bet === 3 && t.seats[2].bet === 6 && P.options(t).call === 6 && P.options(t).minTo === 12 && !!P.act(t, 0, "raise", 11));
+P.act(t, 0, "call"); P.act(t, 1, "call"); P.act(t, 2, "check"); check("...on later streets too", t.hand.street === 1 && P.options(t).minTo === 6);
+
 // random play: chips never appear or vanish, hands always end, stacks never go negative
 const N = Number(process.argv[2] || 40000);
 let bad = null, shows = 0, splits = 0, maxPots = 0;
 const rnd = (n) => Math.floor(Math.random() * n);
 for (let g = 0, hands = 0; hands < N && !bad; g++) {
   t = table(...Array.from({ length: 6 }, () => (rnd(4) ? 1 + rnd(100) : 0)));
+  t.level = 1 + (g % 3);
   const total = sum(t);
   for (let k = 0; k < 40 && P.startHand(t); k++, hands++) {
     const cards = new Set(t.seats.flatMap((s) => (s && s.cards) || []));

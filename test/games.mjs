@@ -220,7 +220,15 @@ try {
   const [fa, fb] = [await chipsOf("ann"), await chipsOf("bob")];
   check("poker: leaving mid-hand folds, a closed tab gets its chips back", fa + fb === 200 && fa <= 100, [fa, fb]);
   const lob = await fetch(BASE + "/poker", { headers: { Origin: ORIGIN } }).then((x) => x.json());
-  check("poker: lobby lists 3 tables", lob.tables.length === 3 && lob.tables[0].seats === 6);
+  check("poker: lobby lists 3 tables with their stakes", JSON.stringify(lob.tables.map((x) => Object.values(x.stakes).join("/"))) === '["1/2/20/100","2/4/40/200","3/6/60/300"]', lob);
+  { // table 3 enforces its own buy-in
+    await fund("hi", 500); const pass3 = (await post("/session", {}, "test:hi")).session, w3 = new WebSocket(`ws://127.0.0.1:${PORT}/poker/3`, { headers: { Origin: ORIGIN } }), got = [];
+    w3.onmessage = (e) => got.push(JSON.parse(e.data)); await new Promise((r) => (w3.onopen = r));
+    const s3 = async (m) => { w3.send(JSON.stringify(m)); await sleep(250); };
+    await s3({ t: "auth", pass: pass3 }); await s3({ t: "sit", seat: 0, buy: 59 }); await s3({ t: "sit", seat: 0, buy: 301 }); const errs = got.filter((m) => m.t === "err").length; await s3({ t: "sit", seat: 0, buy: 300 });
+    check("poker: table 3 takes 60 to 300", errs === 2 && (await chipsOf("hi")) === 200 && got.filter((m) => m.t === "state").pop().stakes.bb === 6, got.filter((m) => m.t === "err"));
+    await s3({ t: "leave" }); check("...and gives it back", (await chipsOf("hi")) === 500); w3.close();
+  }
   check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));
   for (const p of [...P, eve]) p.ws.close();
 } catch (e) { fails++; console.log("✘ crashed", e); } finally {
