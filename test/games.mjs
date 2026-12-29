@@ -157,7 +157,7 @@ try {
     const p = { name, state: null, errs: [], chips: null, states: [] };
     if (name) p.pass = (await post("/session", { name }, "test:" + name)).session;
     p.ws = new WebSocket(`ws://127.0.0.1:${PORT}/poker/1`, { headers: { Origin: ORIGIN } });
-    p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "state") { p.state = m; p.states.push(m); } else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "balance") p.chips = m.chips; };
+    p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "emote") (p.emotes = p.emotes || []).push(m); else if (m.t === "state") { p.state = m; p.states.push(m); } else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "balance") p.chips = m.chips; };
     await new Promise((ok, no) => { p.ws.onopen = ok; p.ws.onerror = no; });
     p.send = (m) => p.ws.send(JSON.stringify(m));
     if (name) p.send({ t: "auth", pass: p.pass });
@@ -201,6 +201,11 @@ try {
   check("poker: leaving empties the table", await until(() => !eve.state.seats.some(Boolean)), eve.state.seats);
   await sleep(400);
   check("poker: every chip came back to the balances", (await chipsOf("ann")) + (await chipsOf("bob")) + (await chipsOf("cat")) === 600, [await chipsOf("ann"), await chipsOf("bob"), await chipsOf("cat")]);
+  // emotes: seated players only, known emoji only, not too fast, everyone sees them
+  await fund("ann", 100); ann.send({ t: "sit", seat: 4, buy: 20 }); await until(() => ann.state.seats[4]);
+  ann.send({ t: "emote", e: "🔥" }); ann.send({ t: "emote", e: "😂" }); cat.send({ t: "emote", e: "🔥" }); eve.send({ t: "emote", e: "🔥" }); await sleep(800); ann.send({ t: "emote", e: "<img>" }); await sleep(200);
+  check("poker: emotes reach everyone, one at a time, from players only", JSON.stringify(eve.emotes) === JSON.stringify([{ t: "emote", seat: 4, e: "🔥" }]) && ann.emotes.length === 1, eve.emotes);
+  ann.send({ t: "leave" }); await until(() => !eve.state.seats[4]);
   // leaving mid-hand folds and returns the rest
   await fund("ann", 100); await fund("bob", 100);
   ann.send({ t: "sit", seat: 0, buy: 50 }); bob.send({ t: "sit", seat: 1, buy: 50 });

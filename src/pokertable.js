@@ -9,6 +9,7 @@ import { getBalance } from "./db.js";
 import { recordHand } from "./bets.js";
 
 export const TABLES = [1, 2, 3];
+export const EMOTES = ["👍", "👏", "😂", "😮", "😭", "😡", "🤔", "🔥", "💀"];
 const TURN_MS = 30000, AWAY_MS = 180000;
 
 // Move chips between a balance and a table exactly once per id. Returns true if it happened now.
@@ -75,6 +76,14 @@ export class PokerTable {
     const seat = this.t.seats.findIndex((s) => s && s.acct === who.acct), s = this.t.seats[seat];
     if (msg.t === "sit") return this.sit(ws, who, msg.seat, msg.buy);
     if (!s) return this.err(ws, "You're not at the table.");
+    if (msg.t === "emote") { // floats over your seat for everyone at the table
+      const now = Date.now(), last = (this.emoted = this.emoted || new Map()).get(who.acct) || 0;
+      if (!EMOTES.includes(msg.e) || now - last < 700) return;
+      this.emoted.set(who.acct, now);
+      const out = JSON.stringify({ t: "emote", seat, e: msg.e });
+      for (const w of this.ctx.getWebSockets()) try { w.send(out); } catch {}
+      return;
+    }
     if (msg.t === "show") {
       if (!showCards(this.t, seat)) return this.sendView(ws);
       if (this.m.nextAt) this.m.nextAt = Math.max(this.m.nextAt, Date.now() + 4000 * this.speed); // give everyone time to look
@@ -149,7 +158,7 @@ export class PokerTable {
     else {
       const ready = t.seats.filter(canDeal).length >= 2;
       if (!ready) m.nextAt = 0;
-      else if (!m.nextAt) m.nextAt = now + (!t.last ? 3000 : Object.keys(t.last.shown).length ? 9000 : 6000) * this.speed;
+      else if (!m.nextAt) m.nextAt = now + (!t.last ? 3000 : Object.keys(t.last.shown).length ? 11000 : 6000) * this.speed;
     }
     let ended = null;
     if (t.last && !t.last.at) { t.last.at = now; ended = t.last; }

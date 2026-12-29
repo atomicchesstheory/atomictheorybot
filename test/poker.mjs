@@ -33,6 +33,8 @@ P.startHand(t, stacked([["2♠", "7♥"], ["A♠", "A♥"], ["K♠", "K♥"]], [
 P.act(t, 0, "raise", 100); P.act(t, 1, "call"); P.act(t, 2, "call");
 check("side pots: short stack wins only the main pot", !t.hand && t.seats[1].stack === 60 && t.seats[2].stack === 60 && t.seats[0].stack === 50, [t.seats.map((s) => s && s.stack), t.last]);
 
+check("side pots explained: who could win each, and who did", JSON.stringify(t.last.parts) === JSON.stringify([{ amount: 60, winners: ["p1"], between: ["p0", "p1", "p2"], hand: "pair of Aces" }, { amount: 60, winners: ["p2"], between: ["p0", "p2"], hand: "pair of Kings" }]), t.last.parts);
+check("hands in words", [["K♠ K♥ 8♦ 8♣ 2♠", "two pair, Kings and 8s"], ["A♠ 2♥ 3♦ 4♣ 5♠", "straight to the 5"], ["A♠ 9♠ 7♠ 4♠ 2♠", "Ace-high flush"], ["9♠ 9♥ 9♦ K♣ K♠", "full house, 9s over Kings"], ["A♠ 7♥ 4♦ 3♣ 2♠", "Ace high"]].every(([h, x]) => R(h).text === x) && P.handText(["7♠", "7♥"], []) === "pair of 7s" && P.handText(["7♠", "Q♥"], []) === "Queen high");
 t = table(50, 50, 51);
 P.startHand(t, stacked([["A♠", "K♥"], ["A♦", "K♣"], ["2♠", "3♥"]], ["Q♦", "J♣", "10♠", "7♦", "7♣"]));
 P.act(t, 0, "raise", 10); P.act(t, 1, "call"); P.act(t, 2, "raise", 25); P.act(t, 0, "call"); P.act(t, 1, "call");
@@ -69,9 +71,15 @@ t = table(300, 300, 300); t.level = 3; P.startHand(t);
 check("table 3: blinds 3 and 6, raises in steps of 6", t.seats[1].bet === 3 && t.seats[2].bet === 6 && P.options(t).call === 6 && P.options(t).minTo === 12 && !!P.act(t, 0, "raise", 11));
 P.act(t, 0, "call"); P.act(t, 1, "call"); P.act(t, 2, "check"); check("...on later streets too", t.hand.street === 1 && P.options(t).minTo === 6);
 
+// someone raises and then leaves: the short all-in can't win chips they never matched
+t = table(100, 100, 10, 100);
+P.startHand(t, stacked([["2♠", "7♥"], ["2♦", "7♣"], ["A♠", "A♥"], ["K♠", "K♥"]], ["3♦", "8♣", "9♠", "J♦", "4♣"]));
+P.act(t, 3, "call"); P.act(t, 0, "raise", 40); P.act(t, 1, "fold"); P.act(t, 2, "call"); P.foldOut(t, 0); P.act(t, 3, "call");
+check("raiser leaves: the short all-in only wins what they matched", !t.hand && t.seats[2].stack === 31 && t.seats[3].stack === 120 && sum(t) === 310, [t.seats.map((s) => s && s.stack), t.last]);
+
 // random play: chips never appear or vanish, hands always end, stacks never go negative
 const N = Number(process.argv[2] || 40000);
-let bad = null, shows = 0, splits = 0, maxPots = 0;
+let sides = 0, bad = null, shows = 0, splits = 0, maxPots = 0;
 const rnd = (n) => Math.floor(Math.random() * n);
 for (let g = 0, hands = 0; hands < N && !bad; g++) {
   t = table(...Array.from({ length: 6 }, () => (rnd(4) ? 1 + rnd(100) : 0)));
@@ -91,15 +99,20 @@ for (let g = 0, hands = 0; hands < N && !bad; g++) {
       else e = P.act(t, i, o.call ? "call" : "check");
       if (e) bad = ["legal move refused", e, x, o];
       if (sum(t) !== total) bad = ["chips changed", sum(t), total];
+      if (t.hand && P.potsOf(t).reduce((a, x) => a + x.amount, 0) !== P.potOf(t)) bad = ["pots don't add up", t];
       if (t.seats.some((s) => s && (s.stack < 0 || !Number.isInteger(s.stack)))) bad = "bad stack";
     }
     if (bad) break;
     const w = Object.values(t.last.won).reduce((a, b) => a + b, 0);
     if (w !== t.last.pot) bad = ["pot not fully paid", t.last];
+    if (t.last.parts) { // the explanation has to match what was really paid
+      sides++; const each = {}; for (const x of t.last.parts) for (const n of x.winners) each[n] = (each[n] || 0) + x.amount / x.winners.length;
+      if (t.last.parts.reduce((a, x) => a + x.amount, 0) !== t.last.pot || Object.entries(t.last.won).some(([i, n]) => Math.abs((each[t.last.names[i]] || 0) - n) >= t.last.parts.length + 1)) bad = ["side pot explanation is wrong", t.last];
+    }
     if (Object.keys(t.last.shown).length) shows++;
     if (Object.keys(t.last.won).length > 1) splits++;
   }
 }
-check(`${N} random hands: every chip accounted for (${shows} showdowns, ${splits} split/side pots)`, !bad, bad);
+check(`${N} random hands: every chip accounted for (${shows} showdowns, ${splits} split/side pots, ${sides} side pots explained correctly)`, !bad, bad);
 console.log(fails ? `${fails} failed` : "poker: all passed");
 process.exit(fails ? 1 : 0);

@@ -22,14 +22,19 @@ const straightHigh = (vals) => { // vals: distinct, descending
 };
 const NAMES = ["High card", "Pair", "Two pair", "Three of a kind", "Straight", "Flush", "Full house", "Four of a kind", "Straight flush"];
 
-// Best 5-card hand out of 5 to 7 cards: { score, name }. A higher score wins, equal scores split.
+// "pair of Kings", "two pair, Kings and 8s", "Ace-high flush"...
+const ONE = (v) => ({ 14: "Ace", 13: "King", 12: "Queen", 11: "Jack" })[v] || String(v === 1 ? "5" : v), MANY = (v) => ONE(v) + "s";
+const describe = (cat, k) => [() => `${ONE(k[0])} high`, () => `pair of ${MANY(k[0])}`, () => `two pair, ${MANY(k[0])} and ${MANY(k[1])}`, () => `three ${MANY(k[0])}`, () => `straight to the ${ONE(k[0])}`,
+  () => `${ONE(k[0])}-high flush`, () => `full house, ${MANY(k[0])} over ${MANY(k[1])}`, () => `four ${MANY(k[0])}`, () => (k[0] === 14 ? "royal flush" : `straight flush to the ${ONE(k[0])}`)][cat]();
+
+// Best 5-card hand out of 5 to 7 cards: { score, name, text }. A higher score wins, equal scores split.
 export function rankHand(cards) {
   const count = {}, suits = {};
   for (const c of cards) { const r = rankOf(c); count[r] = (count[r] || 0) + 1; (suits[suitOf(c)] = suits[suitOf(c)] || []).push(r); }
   const desc = (a) => a.sort((x, y) => y - x);
   const vals = desc(Object.keys(count).map(Number));
   const of = (n) => vals.filter((v) => count[v] === n);
-  const pack = (cat, kick) => ({ score: [cat, ...kick, 0, 0, 0, 0, 0].slice(0, 6).reduce((a, x) => a * 15 + x, 0), name: cat === 8 && kick[0] === 14 ? "Royal flush" : NAMES[cat] });
+  const pack = (cat, kick) => ({ score: [cat, ...kick, 0, 0, 0, 0, 0].slice(0, 6).reduce((a, x) => a * 15 + x, 0), name: cat === 8 && kick[0] === 14 ? "Royal flush" : NAMES[cat], text: describe(cat, kick) });
   const flush = Object.values(suits).find((s) => s.length >= 5);
   if (flush) { const h = straightHigh(desc([...flush])); if (h) return pack(8, [h]); }
   const four = of(4), three = of(3), two = of(2);
@@ -44,6 +49,13 @@ export function rankHand(cards) {
   return pack(0, vals.slice(0, 5));
 }
 
+// What a player is holding right now, before the board is complete too.
+export function handText(cards, board) {
+  if (board.length >= 3) return rankHand([...cards, ...board]).text;
+  const [a, b] = cards.map(rankOf).sort((x, y) => y - x);
+  return describe(a === b ? 1 : 0, [a]);
+}
+
 // ---- table helpers ----------------------------------------------------------------------
 const order = (from) => Array.from({ length: SEATS }, (_, k) => (from + 1 + k) % SEATS); // seats clockwise after `from`
 export const canDeal = (s) => !!s && !s.out && !s.leaving && s.stack > 0;
@@ -51,6 +63,22 @@ const live = (s) => !!s && s.in && !s.folded;
 const canAct = (s) => live(s) && !s.allIn;
 const put = (s, n) => { n = Math.min(n, s.stack); s.stack -= n; s.bet += n; s.total += n; if (!s.stack) s.allIn = true; return n; };
 export const potOf = (t) => t.seats.reduce((a, s) => a + (s ? s.total : 0), 0);
+
+// The pot, split up when someone is all in: they can only win what they could match, so
+// anything above that is a side pot between the others. [{ amount, seats who can win it }]
+export function potsOf(t) {
+  const seats = t.seats, caps = [...new Set(seats.filter((s) => live(s) && s.allIn).map((s) => s.total))].sort((a, b) => a - b);
+  const out = []; let level = 0;
+  for (const cap of [...caps, Infinity]) {
+    const amount = seats.reduce((a, s) => a + (s ? Math.max(0, Math.min(s.total, cap) - level) : 0), 0);
+    const can = seats.map((s, i) => i).filter((i) => live(seats[i]) && seats[i].total > level);
+    if (amount && can.length) out.push({ amount, seats: can });
+    else if (amount && out.length) out[out.length - 1].amount += amount; // put in by someone who then folded
+    else if (amount) out.push({ amount, seats: seats.map((s, k) => k).filter((k) => live(seats[k])) }); // the blinds folded and nobody else is in yet
+    level = cap;
+  }
+  return out;
+}
 
 export function startHand(t, deck = newDeck()) {
   const players = order(t.button).filter((i) => canDeal(t.seats[i]));
@@ -149,22 +177,12 @@ function finish(t) {
     const s = seats.find((x) => x && x.total === totals[0]), back = totals[0] - totals[1];
     s.stack += back; s.total -= back;
   }
-  const won = {}, hands = {}, pots = [];
-  const showdown = contenders.length > 1;
+  const showdown = contenders.length > 1, hands = {}, won = {};
   if (showdown) for (const i of contenders) hands[i] = rankHand([...seats[i].cards, ...h.board]);
-  let level = 0;
-  for (const cap of [...new Set(seats.filter(Boolean).map((s) => s.total).filter(Boolean))].sort((a, b) => a - b)) {
-    let amount = 0;
-    for (const s of seats) if (s) amount += Math.max(0, Math.min(s.total, cap) - level);
-    level = cap;
-    let elig = contenders.filter((i) => seats[i].total >= cap);
-    if (!elig.length) elig = contenders; // only folded players reached this level: it goes to who's left
-    const best = showdown ? Math.max(...elig.map((i) => hands[i].score)) : 0;
-    const winners = showdown ? elig.filter((i) => hands[i].score === best) : elig;
-    const same = pots.find((p) => p.winners.join() === order(t.button).filter((i) => winners.includes(i)).join());
-    if (same) same.amount += amount;
-    else pots.push({ amount, winners: order(t.button).filter((i) => winners.includes(i)) }); // odd chips go to the first seats left of the button
-  }
+  const pots = potsOf(t).map((p) => {
+    const best = showdown ? Math.max(...p.seats.map((i) => hands[i].score)) : 0;
+    return { ...p, winners: order(t.button).filter((i) => p.seats.includes(i) && (!showdown || hands[i].score === best)) }; // odd chips go to the first seats left of the button
+  });
   for (const p of pots) p.winners.forEach((i, k) => {
     const n = Math.floor(p.amount / p.winners.length) + (k < p.amount % p.winners.length ? 1 : 0);
     seats[i].stack += n; won[i] = (won[i] || 0) + n;
@@ -172,7 +190,9 @@ function finish(t) {
   t.last = {
     handNo: t.handNo, players: seats.filter((s) => s && s.in).length, board: h.board, pot: pots.reduce((a, p) => a + p.amount, 0), won,
     names: Object.fromEntries(Object.keys(won).map((i) => [i, seats[i].name])),
-    shown: showdown ? Object.fromEntries(contenders.map((i) => [i, { cards: seats[i].cards, hand: hands[i].name }])) : {},
+    shown: showdown ? Object.fromEntries(contenders.map((i) => [i, { cards: seats[i].cards, hand: hands[i].text }])) : {},
+    // who won which pot and who was in for it, when there was more than one
+    parts: pots.length > 1 && showdown ? pots.map((p) => ({ amount: p.amount, winners: p.winners.map((i) => seats[i].name), between: p.seats.map((i) => seats[i].name), hand: hands[p.winners[0]].text })) : null,
   };
   for (const s of seats) if (s) { s.bet = 0; s.total = 0; s.did = null; }
   t.hand = null;
@@ -182,8 +202,8 @@ function finish(t) {
 export const canShow = (t, seat) => { const s = t.seats[seat]; return !!(!t.hand && t.last && s && s.in && s.cards && !t.last.shown[seat]); };
 export function showCards(t, seat) {
   if (!canShow(t, seat)) return false;
-  const { cards } = t.seats[seat], all = [...cards, ...t.last.board];
-  t.last.shown[seat] = { cards, hand: all.length >= 5 ? rankHand(all).name : cards[0].slice(0, -1) === cards[1].slice(0, -1) ? "Pair" : "High card" };
+  const { cards } = t.seats[seat];
+  t.last.shown[seat] = { cards, hand: handText(cards, t.last.board) };
   return true;
 }
 
@@ -196,7 +216,8 @@ export function viewOf(t, acct) {
       name: s.name, stack: s.stack, bet: s.bet, did: s.did, out: s.out, leaving: s.leaving, inHand: s.in, folded: s.folded, allIn: s.allIn,
       cards: i === me ? s.cards : !h && s.in && t.last && t.last.shown[i] ? t.last.shown[i].cards : null,
     }),
-    hand: h && { board: h.board, street: STREETS[h.street], toAct: h.toAct, currentBet: h.currentBet, pot: potOf(t) },
+    hand: h && { board: h.board, street: STREETS[h.street], toAct: h.toAct, currentBet: h.currentBet, pot: potOf(t), pots: potsOf(t).map((p) => ({ amount: p.amount, between: p.seats.map((i) => t.seats[i].name) })) },
+    myHand: h && me >= 0 && live(t.seats[me]) ? handText(t.seats[me].cards, h.board) : null,
     options: h && me >= 0 && h.toAct === me ? options(t) : null,
     last: t.last, canShow: me >= 0 && canShow(t, me),
   };

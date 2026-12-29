@@ -55,5 +55,5 @@ export async function recordHand(env, tbl, last) {
   if (!last.won) return;
   const winners = Object.keys(last.won).map((i) => ({ name: last.names[i], won: last.won[i], hand: last.shown[i] ? last.shown[i].hand : null, cards: last.shown[i] ? last.shown[i].cards : null })).sort((a, b) => b.won - a.won);
   await env.DB.prepare("INSERT OR REPLACE INTO poker_hands (id, tbl, info, at) VALUES (?, ?, ?, ?)")
-    .bind(`poker-${tbl}-${last.handNo}-${last.at}`, tbl, JSON.stringify({ pot: last.pot, board: last.board, winners, players: last.players }), last.at).run();
+    .bind(`poker-${tbl}-${last.handNo}-${last.at}`, tbl, JSON.stringify({ pot: last.pot, board: last.board, winners, players: last.players, parts: last.parts || undefined }), last.at).run();
 }
