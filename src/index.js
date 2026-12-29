@@ -12,6 +12,7 @@ import { exchangeFromSite } from "./chips.js";
 import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
 import { wager, liveRounds } from "./wagers.js";
 import { recentBets, react, replayOf } from "./bets.js";
+import { graphsData, dailyGraphs } from "./graphs.js";
 import { topForSite, dailyChipIncome } from "./income.js";
 import { TABLES } from "./pokertable.js";
 import { croupier } from "./croupier.js";
@@ -34,6 +35,12 @@ export default {
       // public, read-only: how one player earned their coins (Currencies page breakdown)
       return new Response(JSON.stringify(await historyData(env, url.searchParams.get("name") || "")), { headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+    }
+    if (request.method === "GET" && url.pathname === "/graphs") {
+      // public, read-only: the Graphs tab on the Currencies page, saved once a day
+      const saved = await graphsData(env);
+      return new Response(saved || '{"error":"Not ready yet."}', { status: saved ? 200 : 404, headers: {
+        "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": saved ? "public, max-age=600" : "no-store" } });
     }
     if (request.method === "GET" && (url.pathname === "/top" || url.pathname === "/replay")) {
       // public, read-only: biggest wins and replays on the Bet History page
@@ -65,6 +72,7 @@ export default {
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }
+    if (env.DRY_RUN && url.pathname === "/__test/graphs") return json({ result: await dailyGraphs(env, await getSettings(env)) }); // local tests only
     if (env.DRY_RUN && url.pathname === "/__test/income") return json({ result: await dailyChipIncome(env, await getSettings(env)) }); // local tests only
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/sql") { // local tests only
       await env.DB.prepare(await request.text()).run();

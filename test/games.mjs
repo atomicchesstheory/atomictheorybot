@@ -364,6 +364,23 @@ try {
     const out = log.slice(said);
     check("income: wins from after midnight wait for the next day; the post lists everyone paid", /Chip income · /.test(out) && /inca\*\* \+19 [^\n]*Minefield #1–2\)/.test(out) && /incb\*\*[^\n]*\+15 /.test(out) && /<@77002> \+6 /.test(out) && /\(3 players\)/.test(runs.join()) && out.includes("https://atomicchesstheory.com/bet-history"), [runs, (out.match(/\[dry\] POST[^\n]*/) || [])[0]]);
   }
+  // ---- the Graphs tab: saved once a day, adds up to the balances
+  {
+    const day0 = dayStart(), D = Math.floor((day0 - 6 * 3600e3 - 1) / 864e5);
+    check("graphs: nothing saved yet is a clean 404", (await GET("/graphs")).status === 404);
+    await sql("DELETE FROM ledger");
+    const row = (acct, cur, n, at, ref = "x") => sql(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ('${acct}', '${cur}', ${n}, 'r', '${ref}', ${at})`);
+    for (let k = 1; k <= 12; k++) await row("g" + k, "electrons", k * 10, day0 - 3 * 864e5 - 3600e3);
+    await row("g1", "electrons", 500, day0 - 3600e3); await row("d:5", "electrons", 7, day0 - 3600e3); await row("g2", "electrons", 9999, day0 + 1000);
+    await row("g3", "chips", 100, day0 - 864e5 - 3600e3); await row("g3", "chips", -40, day0 - 3600e3, "poker:x");
+    await sql("INSERT INTO payouts (id, name, url, status, lines, players, created_at, finished_at) VALUES ('gp', 'T', 'u', 'paid', '[]', 1, 1, " + (day0 - 10 * 864e5 - 3600e3) + ")");
+    await row("g4", "protons", 15, day0 - 3600e3, "gp");
+    const did = [await GET("/__test/graphs"), await GET("/__test/graphs")].map((x) => x.result), g = await GET("/graphs");
+    check("graphs: saved once a day", did[0] === "graphs: updated" && did[1] === "", did);
+    check("graphs: totals run up day by day and stop at midnight", JSON.stringify(g.electrons.total) === JSON.stringify([[D - 3, 780], [D, 1287]]) && g.until === day0, g.electrons.total);
+    check("graphs: the ten biggest holders, biggest first, no Discord ids", g.electrons.players.length === 10 && g.electrons.players[0].name === "g1" && JSON.stringify(g.electrons.players[0].points) === JSON.stringify([[D - 3, 10], [D, 510]]) && g.electrons.players[1].name === "g12" && !/d:5/.test(JSON.stringify(g)), g.electrons.players);
+    check("graphs: chips on a poker table stay in the total; prizes count from the day the tournament ended", JSON.stringify(g.chips.total) === JSON.stringify([[D - 1, 100]]) && g.chips.players[0].points.at(-1)[1] === 60 && g.protons.total[0][0] === D - 10, [g.chips, g.protons]);
+  }
   check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));
   for (const p of [...P, eve]) p.ws.close();
 } catch (e) { fails++; console.log("✘ crashed", e); } finally {

@@ -156,3 +156,6 @@ CREATE INDEX IF NOT EXISTS rounds_top ON rounds (game, payout - bet) WHERE payou
 CREATE INDEX IF NOT EXISTS poker_hands_top ON poker_hands (json_extract(info, '$.winners[0].won'));
 CREATE INDEX IF NOT EXISTS blackjack_top ON blackjack (payout - stake) WHERE payout > stake;
 CREATE INDEX IF NOT EXISTS roulette_bets_top ON roulette_bets (payout - amount) WHERE payout > amount;
+
+-- things worked out once a day and only read after that (the Graphs tab on the Currencies page)
+CREATE TABLE IF NOT EXISTS snapshots (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL);
