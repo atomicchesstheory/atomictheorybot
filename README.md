@@ -33,7 +33,7 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 - `/leaderboard [currency]`
 - `/daily`
 - `/pay`
-- `/exchange to:<chips|electrons> amount:<n>` (amount is what you spend; chips convert in threes)
+- `/exchange swap:<...> amount:<n>`: 1 Proton = 2 Electrons = 6 chips. Protons can be spent but never bought back, so that swap asks first
 - `/blackjack bet:<chips>`: fresh deck each hand, dealer stands on 17, blackjack pays 3:2, double allowed, no splits
 - `/rps bet:<chips> pick:<rock|paper|scissors>`: win pays 1:1, a tie returns the bet
 - `/roulette bet:<chips> on:<red|black|...>` or `number:<0|00|1-36>`: American wheel, everyone in the channel shares a 30-second spin
@@ -106,7 +106,8 @@ Run these from this folder.
 The Wagers page on atomicchesstheory.com uses these endpoints:
 
 - `POST /session` trades a Lichess token for a signed 12-hour pass.
-- `POST /wager` plays Chain Reaction and Minefield (3% house edge, bets 1 to 500).
+- `POST /wager` plays Chain Reaction (two risk sliders) and Minefield (1 to 12 bombs): 3% house edge at every setting, bets 1 to 500.
+- `POST /bets` returns the history (last 20 per game, or last 100 of everything); `POST /react` adds a reaction.
 - `GET /poker` lists the tables; `/poker/1` to `/poker/3` are live websocket tables (Durable Objects). Blinds 1/2, buy-in 20 to 100, no rake.
 
 Rules are in `src/poker.js` and `src/wagers.js`, the live table in `src/pokertable.js`, roulette and the lottery in `src/croupier.js`.

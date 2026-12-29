@@ -23,9 +23,10 @@ export const COMMANDS = [
       user("Who gets them (a Discord member)", false), lichess("Or their Lichess username"),
       { type: 3, name: "note", description: "Optional message", required: false, max_length: 100 }] },
 
-  { name: "exchange", description: "Swap Electrons and chips (1 Electron = 3 chips)", ...GUILD_ONLY,
-    options: [{ type: 3, name: "to", description: "What you want to get", required: true,
-        choices: [{ name: "Chips (spend Electrons)", value: "chips" }, { name: "Electrons (spend chips)", value: "electrons" }] },
+  { name: "exchange", description: "Swap coins: 1 Proton = 2 Electrons = 6 chips (Protons can't be bought back)", ...GUILD_ONLY,
+    options: [{ type: 3, name: "swap", description: "What to swap for what", required: true,
+        choices: [{ name: "Electrons → chips (1 = 3)", value: "electrons:chips" }, { name: "Chips → Electrons (3 = 1)", value: "chips:electrons" },
+          { name: "Protons → Electrons (1 = 2, one way)", value: "protons:electrons" }, { name: "Protons → chips (1 = 6, one way)", value: "protons:chips" }] },
       { type: 4, name: "amount", description: "How many to spend", required: true, min_value: 1, max_value: 1000000 }] },
   { name: "blackjack", description: "Play blackjack against the bot for chips", ...GUILD_ONLY,
     options: [{ type: 4, name: "bet", description: "Chips to bet", required: true, min_value: 1, max_value: 1000000 }] },

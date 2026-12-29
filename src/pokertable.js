@@ -3,9 +3,10 @@
 // down and come back when they get up; both moves are recorded under a unique id
 // (chip_moves), so a crash or retry can never pay twice or lose a stack.
 
-import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, SEATS, MIN_BUY, MAX_BUY } from "./poker.js";
+import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards, SEATS, MIN_BUY, MAX_BUY } from "./poker.js";
 import { readSession } from "./session.js";
 import { getBalance } from "./db.js";
+import { recordHand } from "./bets.js";
 
 export const TABLES = [1, 2, 3];
 const TURN_MS = 30000, AWAY_MS = 180000;
@@ -44,6 +45,7 @@ export class PokerTable {
       const seats = this.t.seats.filter(Boolean);
       return Response.json({ players: seats.map((s) => ({ name: s.name, stack: s.stack })), seats: SEATS, playing: !!this.t.hand });
     }
+    this.m.n = Number(new URL(request.url).pathname.split("/").pop()) || this.m.n; // which table this is, for the hand history
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a websocket", { status: 426 });
     if (this.ctx.getWebSockets().length > 200) return new Response("Table is full of watchers", { status: 503 });
     const [client, server] = Object.values(new WebSocketPair());
@@ -72,6 +74,12 @@ export class PokerTable {
     const seat = this.t.seats.findIndex((s) => s && s.acct === who.acct), s = this.t.seats[seat];
     if (msg.t === "sit") return this.sit(ws, who, msg.seat, msg.buy);
     if (!s) return this.err(ws, "You're not at the table.");
+    if (msg.t === "show") {
+      if (!showCards(this.t, seat)) return this.sendView(ws);
+      if (this.m.nextAt) this.m.nextAt = Math.max(this.m.nextAt, Date.now() + 4000 * this.speed); // give everyone time to look
+      await this.update();
+      return recordHand(this.env, this.m.n || 1, this.t.last || {}).catch((e) => console.error("hand history", e));
+    }
     if (msg.t === "act") {
       if (msg.turn !== this.t.turn) return this.sendView(ws); // clicked just as the clock ran out
       const e = act(this.t, seat, msg.a, msg.to);
@@ -139,11 +147,14 @@ export class PokerTable {
     else {
       const ready = t.seats.filter(canDeal).length >= 2;
       if (!ready) m.nextAt = 0;
-      else if (!m.nextAt) m.nextAt = now + (!t.last ? 3000 : Object.keys(t.last.shown).length ? 9000 : 4000) * this.speed;
+      else if (!m.nextAt) m.nextAt = now + (!t.last ? 3000 : Object.keys(t.last.shown).length ? 9000 : 6000) * this.speed;
     }
+    let ended = null;
+    if (t.last && !t.last.at) { t.last.at = now; ended = t.last; }
     await this.save();
     this.broadcast();
     await this.payOwed();
+    if (ended) await recordHand(this.env, m.n || 1, ended).catch((e) => console.error("hand history", e));
     for (const a of gone) await this.sendBalance(a);
   }
 

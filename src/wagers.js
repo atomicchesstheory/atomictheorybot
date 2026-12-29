@@ -8,23 +8,38 @@ import { randInt } from "./chips.js";
 
 export const EDGE = 0.03;      // the house keeps 3% on average
 export const MAX_BET = 500;
-const MAX_MULT = 50;           // Minefield cashes out by itself at 50x
+const MAX_MULT = 50;           // a round cashes out by itself before it could pass 50x
 
-// ---- Chain Reaction: each atom raises the multiplier, and the chance it all blows up
-export const ATOMS = 15;
-export const atomRisk = (n) => 0.08 + 0.02 * n; // risk of adding the next atom when n are already in: 8%, 10%, 12%...
-export function chainMult(n) {
+// The house edge is the same for every setting and every stopping point: a step's multiplier
+// is always 0.97 / (chance of getting that far). js/wagers.js on the site repeats this maths
+// for its payout preview, so change both together.
+
+// ---- Chain Reaction: `base` = % chance the first atom explodes, `grow` = % added per atom
+export const BASE = [2, 50], GROW = [0, 10], ATOMS = 25;
+export const atomRisk = (s, n) => ((s.base ?? 8) + (s.grow ?? 2) * n) / 100; // risk of adding the next atom when n are in
+export function chainMult(s, n) {
   let live = 1;
-  for (let k = 0; k < n; k++) live *= 1 - atomRisk(k);
+  for (let k = 0; k < n; k++) live *= 1 - atomRisk(s, k);
   return n ? (1 - EDGE) / live : 1;
 }
+export function chainMax(s) { // most atoms this setting can hold
+  let n = 1;
+  while (n < ATOMS && atomRisk(s, n) < 0.95 && chainMult(s, n + 1) <= MAX_MULT) n++;
+  return n;
+}
 // ---- Minefield: 16 squares; every safe one raises the multiplier
-export const BOMBS = [2, 4, 6];
+export const BOMBS = [1, 12];
 export function mineMult(bombs, open) {
   let live = 1;
   for (let k = 0; k < open; k++) live *= (16 - bombs - k) / (16 - k);
-  return open ? Math.min(MAX_MULT, (1 - EDGE) / live) : 1;
+  return open ? (1 - EDGE) / live : 1;
 }
+export function mineMax(bombs) {
+  let n = 1;
+  while (n < 16 - bombs && mineMult(bombs, n + 1) <= MAX_MULT) n++;
+  return n;
+}
+const within = (v, [lo, hi]) => Number.isInteger(v) && v >= lo && v <= hi;
 
 const pays = (bet, mult) => Math.floor(bet * mult + 1e-9);
 const parse = (r) => r && { ...r, state: JSON.parse(r.state) };
@@ -37,8 +52,8 @@ export function publicRound(r) {
   const s = r.state, live = r.status === "active";
   const base = { id: r.id, game: r.game, bet: r.bet, step: r.step, active: live, won: r.payout > 0, payout: r.payout };
   if (r.game === "chain") {
-    return { ...base, atoms: s.atoms, mult: chainMult(s.atoms), cash: pays(r.bet, chainMult(s.atoms)),
-      next: live ? { risk: atomRisk(s.atoms), mult: chainMult(s.atoms + 1), cash: pays(r.bet, chainMult(s.atoms + 1)) } : null };
+    return { ...base, base: s.base ?? 8, grow: s.grow ?? 2, atoms: s.atoms, mult: chainMult(s, s.atoms), cash: pays(r.bet, chainMult(s, s.atoms)),
+      next: live ? { risk: atomRisk(s, s.atoms), mult: chainMult(s, s.atoms + 1), cash: pays(r.bet, chainMult(s, s.atoms + 1)) } : null };
   }
   const k = s.open.length;
   return { ...base, bombs: s.mines.length, open: s.open, mult: mineMult(s.mines.length, k), cash: pays(r.bet, mineMult(s.mines.length, k)),
@@ -50,9 +65,13 @@ async function start(env, acct, game, body) {
   const bet = body.bet;
   if (!Number.isSafeInteger(bet) || bet < 1 || bet > MAX_BET) return { status: 400, error: `Bet between 1 and ${MAX_BET} chips.` };
   let state;
-  if (game === "chain") state = { atoms: 0 };
+  if (game === "chain") {
+    const { base = 8, grow = 2 } = body; // copies of the page from before the sliders don't send these
+    if (!within(base, BASE) || !within(grow, GROW)) return { status: 400, error: "Set both sliders first." };
+    state = { base, grow, atoms: 0 };
+  }
   else {
-    if (!BOMBS.includes(body.bombs)) return { status: 400, error: "Pick how many bombs." };
+    if (!within(body.bombs, BOMBS)) return { status: 400, error: "Pick how many bombs." };
     const cells = Array.from({ length: 16 }, (_, i) => i);
     for (let i = 15; i > 0; i--) { const j = randInt(i + 1); [cells[i], cells[j]] = [cells[j], cells[i]]; }
     state = { mines: cells.slice(0, body.bombs).sort((a, b) => a - b), open: [] };
@@ -79,24 +98,23 @@ async function play(env, acct, game, body) {
     const k = game === "chain" ? s.atoms : s.open.length;
     if (!k) return { status: 400, error: "Play at least once before cashing out." };
     over = true;
-    payout = pays(r.bet, game === "chain" ? chainMult(k) : mineMult(s.mines.length, k));
+    payout = pays(r.bet, game === "chain" ? chainMult(s, k) : mineMult(s.mines.length, k));
   } else if (game === "chain" && body.action === "add") {
-    if (randInt(1e6) < Math.round(atomRisk(s.atoms) * 1e6)) { over = true; s.boom = true; }
-    else if (++s.atoms >= ATOMS) { over = true; payout = pays(r.bet, chainMult(s.atoms)); }
+    if (randInt(1e6) < Math.round(atomRisk(s, s.atoms) * 1e6)) { over = true; s.boom = true; }
+    else if (++s.atoms >= chainMax(s)) { over = true; payout = pays(r.bet, chainMult(s, s.atoms)); }
   } else if (game === "mines" && body.action === "open") {
     const c = body.cell;
     if (!Number.isInteger(c) || c < 0 || c > 15 || s.open.includes(c)) return { round: r };
     if (s.mines.includes(c)) { over = true; s.hit = c; }
     else {
       s.open.push(c);
-      const m = mineMult(s.mines.length, s.open.length);
-      if (m >= MAX_MULT || s.open.length === 16 - s.mines.length) { over = true; payout = pays(r.bet, m); }
+      if (s.open.length >= mineMax(s.mines.length)) { over = true; payout = pays(r.bet, mineMult(s.mines.length, s.open.length)); }
     }
   } else return { status: 400, error: "Unknown move." };
   const name = game === "chain" ? "Chain Reaction" : "Minefield", net = payout - r.bet;
   const res = await env.DB.batch([
-    env.DB.prepare("UPDATE rounds SET state = ?, status = ?, payout = ?, step = step + 1 WHERE id = ? AND step = ? AND status = 'active'")
-      .bind(JSON.stringify(s), over ? "done" : "active", payout, r.id, r.step),
+    env.DB.prepare("UPDATE rounds SET state = ?, status = ?, payout = ?, done_at = ?, step = step + 1 WHERE id = ? AND step = ? AND status = 'active'")
+      .bind(JSON.stringify(s), over ? "done" : "active", payout, over ? Date.now() : null, r.id, r.step),
     env.DB.prepare("UPDATE balances SET chips = chips + ? WHERE acct = ? AND changes() = 1").bind(payout, r.acct),
     ...(over && net ? [env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) SELECT ?, 'chips', ?, ?, ?, ? WHERE changes() = 1")
       .bind(r.acct, net, name, game + ":" + r.id, Date.now())] : []),

@@ -249,6 +249,23 @@ try {
   check("simultaneous exchanges can't overspend", w.c === 0 && w.e === 100, JSON.stringify(w));
   await cmd("exchange", [o("to", "chips"), o("amount", 100, 4)], P);
 
+  // Protons: one way, with a confirmation
+  await cmd("give", [o("lichess", "protonfan"), o("currency", "protons"), o("amount", 1, 4)]);
+  await cmd("give", [o("user", "7003", 6), o("currency", "protons"), o("amount", 20, 4)]);
+  const Q = { user: "7003", perms: NONE }, pb = async () => { const f = (await cmd("balance", [], Q)).data.embeds[0].fields; return f.slice(0, 3).map((x) => Number(x.value.match(/\*\*([\d,]+)\*\*/)[1])).join(); };
+  r = await cmd("exchange", [o("swap", "protons:chips"), o("amount", 5, 4)], Q);
+  check("Proton swap asks first and moves nothing yet", text(r).includes("can't be bought back") && r.data.flags === 64 && (await pb()) === "20,0,0", text(r));
+  await press("px:no", Q);
+  const yes = r.data.components[0].components[0].custom_id;
+  r = await press(yes, Q); check("5 Protons -> 30 chips", (await pb()) === "15,0,30" && !r.data.components.length, text(r));
+  r = await cmd("exchange", [o("swap", "protons:electrons"), o("amount", 10, 4)], Q); await press(r.data.components[0].components[0].custom_id, Q);
+  check("10 Protons -> 20 Electrons", (await pb()) === "5,20,30", await pb());
+  r = await cmd("exchange", [o("swap", "protons:chips"), o("amount", 6, 4)], Q); check("can't swap Protons you don't have", text(r).includes("You only have **5**"), text(r));
+  r = await press("px:yes:chips:6", Q); check("...even by replaying the button", text(r).includes("You only have") && (await pb()) === "5,20,30", text(r));
+  for (const s of ["chips:protons", "electrons:protons"]) r = await cmd("exchange", [o("swap", s), o("amount", 3, 4)], Q);
+  check("nothing converts into Protons", text(r).includes("can't be bought") && (await pb()) === "5,20,30", text(r));
+  r = await cmd("exchange", [o("swap", "electrons:chips"), o("amount", 20, 4)], Q); check("Electrons -> chips with the new option", (await pb()) === "5,0,90", text(r));
+
   // rps: balance always moves by exactly the announced result
   let ok = true, seen = new Set(), last = 300;
   for (let k = 0; k < 25; k++) {
@@ -311,6 +328,9 @@ try {
   const bad = [];
   for (const b of [{ to: "chips", amount: -5 }, { to: "chips", amount: 1.5 }, { to: "chips", amount: "abc" }, { to: "protons", amount: 1 }, { to: "chips", amount: 7 }, { amount: 1 }, null]) bad.push((await web(b, as("webplayer"))).status);
   check("website rejects bad amounts", bad.every((x) => x === 400), bad.join());
+  const pf = async (b) => { const x = await web(b, as("protonfan")); return { s: x.status, ...(await x.json()) }; };
+  const p1 = await pf({ from: "electrons", to: "protons", amount: 2 }), p2 = await pf({ from: "protons", to: "chips", amount: 1 }), p3 = await pf({ from: "protons", to: "electrons", amount: 1 }), p4 = await pf({ from: "constructor", to: "chips", amount: 1 });
+  check("website: Protons only go one way", p1.s === 400 && p2.ok && p2.got === 6 && p2.balance.protons === 0 && p2.balance.chips === 6 && p3.s === 400 && p4.s === 400, JSON.stringify([p1, p2, p3, p4]));
   wj = await fetch(BASE + "/history?name=webplayer").then((x) => x.json());
   check("history shows chips and exchanges", wj.chips_total === 12 && wj.electrons.exchange === -4 && wj.electrons_total === 6, JSON.stringify(wj));
   wj = await (await web({ to: "electrons", amount: 3 }, { ...as("webplayer"), Origin: "https://evil.example" })).headers.get("access-control-allow-origin");

@@ -1,36 +1,37 @@
-// Chips: play money for wagering games. Bought with Electrons and cashed back at the same
-// fixed rate. Chips have no value outside this server and can't be bought with real money.
+// Chips: play money for wagering games. Bought with Electrons (and cashed back at the same
+// fixed rate) or with Protons (one way). Chips have no value outside this server and can't be bought with real money.
 
 import { lichessFromToken } from "./session.js";
 import { getBalance } from "./db.js";
 
-export const RATE = 3; // 1 Electron = 3 chips
+// What each coin is worth in chips: 1 Proton = 2 Electrons = 6 chips.
+export const WORTH = { protons: 6, electrons: 3, chips: 1 };
+export const RATE = WORTH.electrons;
+// Protons can be spent but never bought: nothing converts into them.
+const SWAPS = { protons: ["electrons", "chips"], electrons: ["chips"], chips: ["electrons"] };
+export const canSwap = (from, to) => Object.hasOwn(SWAPS, from) && SWAPS[from].includes(to);
 
-// Swap Electrons <-> chips. `amount` is what's being spent (Electrons, or chips).
-// Chips convert in threes; a remainder of 1 or 2 stays as chips.
-// Both sides move in one guarded UPDATE, so it can't overspend or half-finish.
-export async function exchange(env, { acct, display }, to, amount, where) {
+// Swap `amount` of one coin for another. Chips convert to Electrons in threes; a remainder
+// of 1 or 2 stays as chips. Both sides move in one guarded UPDATE, so it can't overspend
+// or half-finish.
+export async function exchange(env, { acct, display }, from, to, amount, where) {
   amount = Number(amount);
+  if (!canSwap(from, to)) return { error: to === "protons" ? "Protons can't be bought. They're only won in tournaments." : "Pick what to swap." };
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000) return { error: "Enter a whole number of at least 1." };
-  let electrons, chips; // the change to each balance
-  if (to === "chips") { electrons = -amount; chips = amount * RATE; }
-  else if (to === "electrons") {
-    electrons = Math.floor(amount / RATE);
-    chips = -electrons * RATE;
-    if (!electrons) return { error: `You need at least ${RATE} chips to get 1 Electron.` };
-  } else return { error: "Choose chips or electrons." };
-  const res = await env.DB.prepare(`UPDATE balances SET electrons = electrons + ?, chips = chips + ?
-    WHERE acct = ? AND electrons + ? >= 0 AND chips + ? >= 0`).bind(electrons, chips, acct, electrons, chips).run();
+  const got = Math.floor((amount * WORTH[from]) / WORTH[to]);
+  if (!got) return { error: `You need at least ${RATE} chips to get 1 Electron.` };
+  const spent = (got * WORTH[to]) / WORTH[from];
+  const res = await env.DB.prepare(`UPDATE balances SET ${from} = ${from} - ?, ${to} = ${to} + ? WHERE acct = ? AND ${from} >= ?`).bind(spent, got, acct, spent).run();
   if (!res.meta.changes) return { error: "not enough", balance: await getBalance(env, acct) };
-  const now = Date.now(), ref = "exchange:" + now, reason = `${to === "chips" ? "exchanged for chips" : "exchanged from chips"} (${where})`;
-  await env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES (?, 'electrons', ?, ?, ?, ?), (?, 'chips', ?, ?, ?, ?)")
-    .bind(acct, electrons, reason, ref, now, acct, chips, `exchange (${where})`, ref, now).run();
-  return { electrons, chips, display, balance: await getBalance(env, acct) };
+  const now = Date.now(), ref = "exchange:" + now, word = (k) => (k === "chips" ? "chips" : k[0].toUpperCase() + k.slice(1));
+  await env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)")
+    .bind(acct, from, -spent, `exchanged for ${word(to)} (${where})`, ref, now, acct, to, got, `exchanged from ${word(from)} (${where})`, ref, now).run();
+  return { from, to, spent, got, display, balance: await getBalance(env, acct) };
 }
 
 // ---- website endpoint -------------------------------------------------------------------
 
-// POST /exchange (Authorization: Bearer <Lichess token>) { to, amount }
+// POST /exchange (Authorization: Bearer <Lichess token>) { from, to, amount }
 export async function exchangeFromSite(request, env, body) {
   const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return { status: 401, error: "Sign in with Lichess first." };
@@ -38,10 +39,12 @@ export async function exchangeFromSite(request, env, body) {
   try { id = await lichessFromToken(env, token); }
   catch (e) { console.error("token check: " + e.message); return { status: 503, error: "Lichess isn't answering right now. Try again in a minute." }; }
   if (!id) return { status: 401, error: "Your Lichess sign-in has expired. Sign out and back in, then try again." };
+  const from = body.from || (body.to === "chips" ? "electrons" : "chips"); // older copies of the page don't send it
   const alias = await env.DB.prepare("SELECT main, main_display FROM aliases WHERE alt = ?").bind(id).first(); // alts use the main account's coins
-  const r = await exchange(env, alias ? { acct: alias.main, display: alias.main_display } : { acct: id, display: null }, body.to, body.amount, "website");
-  if (r.error) return { status: 400, error: r.error === "not enough" ? `You don't have enough ${body.to === "chips" ? "Electrons" : "chips"}.` : r.error, balance: r.balance };
-  return { ok: true, electrons: r.electrons, chips: r.chips, balance: r.balance };
+  const r = await exchange(env, alias ? { acct: alias.main, display: alias.main_display } : { acct: id, display: null }, from, body.to, body.amount, "website");
+  if (r.error) return { status: 400, error: r.error === "not enough" ? `You don't have enough ${from === "chips" ? "chips" : from === "protons" ? "Protons" : "Electrons"}.` : r.error, balance: r.balance };
+  const moved = (k) => (r.to === k ? r.got : r.from === k ? -r.spent : 0);
+  return { ok: true, spent: r.spent, got: r.got, electrons: moved("electrons"), chips: moved("chips"), balance: r.balance };
 }
 
 // ---- games ------------------------------------------------------------------------------

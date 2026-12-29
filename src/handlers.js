@@ -4,7 +4,7 @@ import { reply, editReply, RESPONSE, EPHEMERAL } from "./discord.js";
 import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM, NAME, utcDay, dayKey, dayStart, nextDayStart, acctOfMember, mergeStmts, isDiscordAcct, applyFloorStmts } from "./db.js";
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
-import { exchange, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
+import { exchange, WORTH, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
 import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, TICKET } from "./croupier.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
@@ -174,13 +174,18 @@ const COMMANDS = {
   },
 
   async exchange(i, env) {
-    const o = opts(i.data.options);
-    const a = await acctOfMember(env, caller(i));
-    const r = await exchange(env, a, o.to, o.amount, "Discord");
-    if (r.error) return reply(r.balance ? `You only have ${o.to === "chips" ? fmt(r.balance.electrons, "electrons") : fmt(r.balance.chips, "chips")}.` : r.error, true);
-    const got = o.to === "chips" ? `${fmt(-r.electrons, "electrons")} → ${fmt(r.chips, "chips")}` : `${fmt(-r.chips, "chips")} → ${fmt(r.electrons, "electrons")}`;
-    const kept = o.to === "electrons" && -r.chips < o.amount ? `\n-# ${SYM.chips} convert in ${RATE}s, so the extra ${o.amount + r.chips} stayed with you.` : "";
-    return reply(`🔄 ${got}. You now have ${fmt(r.balance.electrons, "electrons")} and ${fmt(r.balance.chips, "chips")}.${kept}`);
+    const o = opts(i.data.options), a = await acctOfMember(env, caller(i));
+    const [from, to] = o.swap ? o.swap.split(":") : [o.to === "chips" ? "electrons" : "chips", o.to]; // `to` = the older version of this command
+    if (from === "protons") { // one-way, so ask first
+      const b = await getBalance(env, a.acct);
+      if (b.protons < o.amount) return reply(`You only have ${fmt(b.protons, "protons")}.`, true);
+      const btn = (label, style, id) => ({ type: 2, style, label, custom_id: id });
+      return reply({ content: `Swap ${fmt(o.amount, "protons")} for ${fmt((o.amount * WORTH.protons) / WORTH[to], to)}?\n**Protons can't be bought back,** and your Proton title may drop.`,
+        components: [{ type: 1, components: [btn("Swap them", 3, `px:yes:${to}:${o.amount}`), btn("Cancel", 2, "px:no")] }] }, true);
+    }
+    const r = await exchange(env, a, from, to, o.amount, "Discord");
+    if (r.error) return reply(r.balance ? `You only have ${fmt(r.balance[from], from)}.` : r.error, true);
+    return reply(swapText(r, o.amount));
   },
 
   async rps(i, env) {
@@ -380,7 +385,7 @@ async function adjust(i, env, sign) {
   return reply(`${sign > 0 ? "Gave" : "Took"} ${amount} ${SYM[o.currency]} ${sign > 0 ? "to" : "from"} ${label}${o.reason ? ` (${esc(o.reason)})` : ""}. They now have ${fmt(b[o.currency], o.currency)}.`);
 }
 
-const noChips = (b) => `You only have ${fmt(b.chips, "chips")}. Get more with \`/exchange\` (1 ${SYM.electrons} = ${RATE} ${SYM.chips}).`;
+const noChips = (b) => `You only have ${fmt(b.chips, "chips")}. Get more with \`/exchange\` (1 ${SYM.electrons} = ${RATE} ${SYM.chips}, 1 ${SYM.protons} = ${WORTH.protons} ${SYM.chips}).`;
 
 const BJ_RESULT = {
   blackjack: "Blackjack!", win: "You win!", dealer_bust: "Dealer busts, you win!",
@@ -404,6 +409,19 @@ async function handMessage(env, h) {
       ...(h.player.length === 2 ? [btn("double", "Double", 2, b.chips < h.stake)] : []),
     ] }] : [],
   };
+}
+
+function swapText(r, asked) {
+  const kept = r.spent < asked ? `\n-# ${SYM.chips} convert in ${RATE}s, so the extra ${asked - r.spent} stayed with you.` : "";
+  return `🔄 ${fmt(r.spent, r.from)} → ${fmt(r.got, r.to)}. You now have ${r.from === "protons" ? fmt(r.balance.protons, "protons") + ", " : ""}${fmt(r.balance.electrons, "electrons")} and ${fmt(r.balance.chips, "chips")}.${kept}`;
+}
+
+// The Yes / Cancel buttons on a Proton swap (only the person who asked can see them).
+async function protonButton(i, env, [answer, to, amount]) {
+  const done = (content) => ({ type: RESPONSE.UPDATE, data: { content, components: [] } });
+  if (answer !== "yes") return done("Cancelled. Your Protons are safe.");
+  const r = await exchange(env, await acctOfMember(env, caller(i)), "protons", to, Number(amount), "Discord");
+  return done(r.error ? (r.balance ? `You only have ${fmt(r.balance.protons, "protons")}.` : r.error) : swapText(r, r.spent));
 }
 
 async function blackjackButton(i, env, [action, id, step]) {
@@ -444,6 +462,7 @@ async function leaderboardMessage(env, c, page) {
 async function button(i, env) {
   const [action, ...rest] = i.data.custom_id.split(":");
   const id = rest.join(":");
+  if (action === "px") return protonButton(i, env, rest);
   if (action === "bj") return blackjackButton(i, env, rest); // only the player whose hand it is
   if (action === "lb") return { type: RESPONSE.UPDATE, data: await leaderboardMessage(env, rest[0], Number(rest[1])) }; // anyone can page
   if (!isAdmin(i)) return reply("Only server admins can approve payouts.", true);

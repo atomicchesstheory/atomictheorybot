@@ -116,8 +116,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS blackjack_active ON blackjack (discord_id) WHE
 -- website games against the house (Chain Reaction, Minefield); step guards against acting twice
 CREATE TABLE IF NOT EXISTS rounds (
   id TEXT PRIMARY KEY, acct TEXT NOT NULL, game TEXT NOT NULL, bet INTEGER NOT NULL,
-  state TEXT NOT NULL, status TEXT NOT NULL, payout INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+  state TEXT NOT NULL, status TEXT NOT NULL, payout INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+  done_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS rounds_recent ON rounds (game, done_at);
 CREATE UNIQUE INDEX IF NOT EXISTS rounds_active ON rounds (acct, game) WHERE status = 'active';
 
 -- chips moved on and off poker tables; the id makes every move happen exactly once
@@ -143,3 +145,8 @@ CREATE TABLE IF NOT EXISTS lottery_draws (
   day TEXT PRIMARY KEY, acct TEXT NOT NULL, name TEXT, discord_id TEXT, won_with INTEGER NOT NULL, tickets INTEGER NOT NULL, players INTEGER NOT NULL,
   pot INTEGER NOT NULL, prize INTEGER NOT NULL, posted INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
 );
+
+-- history on the Wagers page: finished poker hands, and reactions to hands and bets
+CREATE TABLE IF NOT EXISTS poker_hands (id TEXT PRIMARY KEY, tbl INTEGER NOT NULL, info TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS poker_hands_at ON poker_hands (at);
+CREATE TABLE IF NOT EXISTS bet_reactions (bet_id TEXT NOT NULL, acct TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (bet_id, acct, emoji));

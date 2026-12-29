@@ -168,12 +168,21 @@ function finish(t) {
     seats[i].stack += n; won[i] = (won[i] || 0) + n;
   });
   t.last = {
-    handNo: t.handNo, board: h.board, pot: pots.reduce((a, p) => a + p.amount, 0), won,
+    handNo: t.handNo, players: seats.filter((s) => s && s.in).length, board: h.board, pot: pots.reduce((a, p) => a + p.amount, 0), won,
     names: Object.fromEntries(Object.keys(won).map((i) => [i, seats[i].name])),
     shown: showdown ? Object.fromEntries(contenders.map((i) => [i, { cards: seats[i].cards, hand: hands[i].name }])) : {},
   };
   for (const s of seats) if (s) { s.bet = 0; s.total = 0; s.did = null; }
   t.hand = null;
+}
+
+// After a hand, someone who was dealt in may turn their cards over (even if they folded).
+export const canShow = (t, seat) => { const s = t.seats[seat]; return !!(!t.hand && t.last && s && s.in && s.cards && !t.last.shown[seat]); };
+export function showCards(t, seat) {
+  if (!canShow(t, seat)) return false;
+  const { cards } = t.seats[seat], all = [...cards, ...t.last.board];
+  t.last.shown[seat] = { cards, hand: all.length >= 5 ? rankHand(all).name : cards[0].slice(0, -1) === cards[1].slice(0, -1) ? "Pair" : "High card" };
+  return true;
 }
 
 // What one viewer may see: everyone's cards stay hidden except their own and a showdown's.
@@ -183,10 +192,10 @@ export function viewOf(t, acct) {
     handNo: t.handNo, turn: t.turn, button: t.button, me,
     seats: t.seats.map((s, i) => s && {
       name: s.name, stack: s.stack, bet: s.bet, did: s.did, out: s.out, leaving: s.leaving, inHand: s.in, folded: s.folded, allIn: s.allIn,
-      cards: i === me ? s.cards : !h && t.last && t.last.shown[i] ? t.last.shown[i].cards : null,
+      cards: i === me ? s.cards : !h && s.in && t.last && t.last.shown[i] ? t.last.shown[i].cards : null,
     }),
     hand: h && { board: h.board, street: STREETS[h.street], toAct: h.toAct, currentBet: h.currentBet, pot: potOf(t) },
     options: h && me >= 0 && h.toAct === me ? options(t) : null,
-    last: t.last,
+    last: t.last, canShow: me >= 0 && canShow(t, me),
   };
 }

@@ -57,6 +57,13 @@ t = table(100, 100, 100); P.startHand(t);
 const leak = (v, i) => JSON.stringify(v).includes(t.seats[i].cards[0]);
 check("players only see their own cards, spectators none", leak(P.viewOf(t, "p0"), 0) && !leak(P.viewOf(t, "p0"), 1) && ![0, 1, 2].some((i) => leak(P.viewOf(t, null), i)) && !JSON.stringify(P.viewOf(t, "p0")).includes("deck"));
 
+// showing cards afterwards
+t = table(100, 100, 100); P.startHand(t); check("can't show cards during a hand", !P.showCards(t, 0));
+P.act(t, 0, "fold"); P.act(t, 1, "fold");
+check("nobody's cards are public after everyone folds", !leak(P.viewOf(t, null), 2) && P.viewOf(t, "p0").canShow && !P.viewOf(t, null).canShow);
+check("winner and folder can both show, once", P.showCards(t, 2) && P.showCards(t, 0) && !P.showCards(t, 0) && leak(P.viewOf(t, null), 2) && leak(P.viewOf(t, "p1"), 0) && !leak(P.viewOf(t, null), 1));
+t.seats[2] = P.newSeat("new", "new", 50); check("shown cards don't stick to whoever takes the seat next", !P.viewOf(t, null).seats[2].cards && !P.showCards(t, 2));
+
 // random play: chips never appear or vanish, hands always end, stacks never go negative
 const N = Number(process.argv[2] || 40000);
 let bad = null, shows = 0, splits = 0, maxPots = 0;

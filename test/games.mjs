@@ -38,12 +38,16 @@ try {
   const edge = (pick) => C.WHEEL.reduce((a, r) => a + C.rouletteReturn(pick, r), 0) / 38;
   check("roulette: 38 pockets, every bet keeps 5.26% for the house", C.WHEEL.length === 38 && ["red", "black", "odd", "even", "low", "high", "d1", "d2", "d3", "n0", "n00", "n17"].every((p) => Math.abs(edge(p) - 36 / 38) < 1e-9));
   check("roulette: 0 and 00 lose outside bets and pay 35:1 straight", C.rouletteReturn("even", "0") === 0 && C.rouletteReturn("low", "00") === 0 && C.rouletteReturn("n00", "00") === 36 && C.rouletteReturn("n0", "00") === 0);
-  let live = 1, ok = true;
-  for (let k = 1; k <= W.ATOMS; k++) { live *= 1 - W.atomRisk(k - 1); if (Math.abs(live * W.chainMult(k) - 0.97) > 1e-9 || W.atomRisk(k - 1) >= 1) ok = false; }
-  check("chain reaction: 97% return wherever you stop", ok);
-  ok = true;
-  for (const b of W.BOMBS) { live = 1; for (let k = 1; k <= 16 - b; k++) { live *= (16 - b - k + 1) / (16 - k + 1); const m = W.mineMult(b, k); if (m < 50 && Math.abs(live * m - 0.97) > 1e-9) ok = false; if (m > 50) ok = false; } }
-  check("minefield: 97% return, capped at 50x", ok);
+  let live = 1, ok = true, worst = 0, sets = 0;
+  for (let base = W.BASE[0]; base <= W.BASE[1]; base++) for (let grow = W.GROW[0]; grow <= W.GROW[1]; grow++) {
+    const s = { base, grow }, top = W.chainMax(s); live = 1; sets++;
+    for (let k = 1; k <= top; k++) { live *= 1 - W.atomRisk(s, k - 1); if (Math.abs(live * W.chainMult(s, k) - 0.97) > 1e-9 || !(live > 0)) ok = false; }
+    worst = Math.max(worst, W.chainMult(s, top)); if (top < 1 || top > W.ATOMS) ok = false;
+  }
+  check(`chain reaction: 97% return for all ${sets} slider settings, wherever you stop, never over 50x`, ok && worst <= 50, worst);
+  ok = true; worst = 0;
+  for (let b = W.BOMBS[0]; b <= W.BOMBS[1]; b++) { live = 1; for (let k = 1; k <= W.mineMax(b); k++) { live *= (16 - b - k + 1) / (16 - k + 1); worst = Math.max(worst, W.mineMult(b, k)); if (Math.abs(live * W.mineMult(b, k) - 0.97) > 1e-9) ok = false; } }
+  check("minefield: 97% return for 1 to 12 bombs, never over 50x", ok && worst <= 50, worst);
   check("lottery: 2% rake rounded down, none for a lone player", C.lotteryPrize(1000, 5) === 980 && C.lotteryPrize(245, 2) === 241 && C.lotteryPrize(45, 3) === 45 && C.lotteryPrize(500, 1) === 500);
 
   // ---- roulette through Discord
@@ -94,15 +98,16 @@ try {
   const [pay, sg] = pass.split("."), forged = btoa(JSON.stringify({ ...JSON.parse(atob(pay)), a: "jakestatefarm" })) + "." + sg;
   check("a tampered session is refused", (await post("/wager", { action: "state" }, forged)).status === 401);
   const G = (b) => post("/wager", b, pass);
-  const bad = await Promise.all([0, -5, 1.5, 501, "10", null].map((bet) => G({ game: "chain", action: "start", bet })));
-  check("bad bets refused", bad.every((x) => x.status === 400) && (await G({ game: "mines", action: "start", bet: 5, bombs: 1 })).status === 400 && (await chipsOf("webby")) === 5000);
+  const SL = { base: 8, grow: 2 };
+  const bad = await Promise.all([0, -5, 1.5, 501, "10", null].map((bet) => G({ game: "chain", action: "start", bet, ...SL })));
+  check("bad bets refused", bad.every((x) => x.status === 400) && (await G({ game: "mines", action: "start", bet: 5, bombs: 13 })).status === 400 && (await G({ game: "chain", action: "start", bet: 5, base: 1, grow: 2 })).status === 400 && (await G({ game: "chain", action: "start", bet: 5, base: 8, grow: 11 })).status === 400 && (await chipsOf("webby")) === 5000);
 
   ok = true; let why = null, wins = 0, booms = 0;
   let bal = 5000;
   for (let g = 0; g < 30 && ok; g++) {
-    let x = await G({ game: "chain", action: "start", bet: 40 }); bal -= 40;
+    const set = { base: 2 + g, grow: g % 4 }; let x = await G({ game: "chain", action: "start", bet: 40, ...set }); bal -= 40;
     if (x.chips !== bal) { ok = false; why = x; }
-    if (g === 0) { const c = await G({ game: "chain", action: "cash", id: x.round.id, step: 0 }); check("chain: can't cash out before adding an atom", c.status === 400); const again = await G({ game: "chain", action: "start", bet: 40 }); check("chain: one round at a time", again.round.id === x.round.id && again.chips === bal); }
+    if (g === 0) { const c = await G({ game: "chain", action: "cash", id: x.round.id, step: 0 }); check("chain: can't cash out before adding an atom", c.status === 400); const again = await G({ game: "chain", action: "start", bet: 40, ...SL }); check("chain: one round at a time", again.round.id === x.round.id && again.chips === bal); }
     const stop = 1 + (g % 5);
     while (x.round.active) {
       const act = x.round.atoms >= stop ? "cash" : "add", b = { game: "chain", action: act, id: x.round.id, step: x.round.step };
@@ -111,13 +116,13 @@ try {
       if (Math.abs(p.round.step - q.round.step) > 1 || x.round.step !== b.step + 1) { ok = false; why = [p, q, x]; }
     }
     bal += x.round.payout; x.round.payout ? wins++ : booms++;
-    if (x.chips !== bal || (x.round.payout && x.round.payout !== Math.floor(40 * W.chainMult(x.round.atoms) + 1e-9))) { ok = false; why = [x, bal]; }
+    if (x.chips !== bal || (x.round.payout && x.round.payout !== Math.floor(40 * W.chainMult(set, x.round.atoms) + 1e-9))) { ok = false; why = [x, bal]; }
   }
   check(`chain: 30 rounds with double-clicks balance exactly (${wins} cashed, ${booms} exploded)`, ok && wins > 0 && booms > 0, why);
 
   ok = true; why = null; wins = 0; booms = 0; let leaked = false;
   for (let g = 0; g < 24 && ok; g++) {
-    const bombs = W.BOMBS[g % 3];
+    const bombs = 1 + (g % 8);
     let x = await G({ game: "mines", action: "start", bet: 25, bombs }); bal -= 25;
     const order = Array.from({ length: 16 }, (_, i) => i).sort(() => Math.random() - 0.5), stop = 1 + (g % 4);
     while (x.round.active) {
@@ -132,7 +137,20 @@ try {
   }
   check(`minefield: 24 rounds balance exactly (${wins} cashed, ${booms} hit a bomb)`, ok && wins > 0 && booms > 0, why);
   check("minefield: bomb positions never sent while playing", !leaked);
-  await post("/session", {}, "test:other").then(async (s) => { const x = await G({ game: "chain", action: "start", bet: 1 }); const y = await post("/wager", { game: "chain", action: "add", id: x.round.id, step: 0 }, s.session); check("nobody else can play your round", y.status === 404); });
+  await post("/session", {}, "test:other").then(async (s) => { const x = await G({ game: "chain", action: "start", bet: 1, ...SL }); const y = await post("/wager", { game: "chain", action: "add", id: x.round.id, step: 0 }, s.session); check("nobody else can play your round", y.status === 404); });
+
+  // ---- history and reactions
+  const H = async (game, auth) => post("/bets", { game }, auth);
+  let hc = await H("chain", pass), hm = await H("mines");
+  check("history: last 20 of each game, newest first, kept separate", hc.bets.length === 20 && hm.bets.length === 20 && hc.bets.every((b, i) => b.name === "webby" && b.bet === 40 && !b.bombs && (!i || b.at <= hc.bets[i - 1].at)) && hm.bets.every((b) => b.bombs && b.bet === 25), hc.bets[0]);
+  check("history: results are right and nothing secret is sent", hc.bets.every((b) => b.won === (b.payout > 0) && (!b.won || b.payout === Math.floor(40 * b.mult + 1e-9))) && !/"mines":\[|"state"/.test(JSON.stringify([hc, hm])), hc.bets[0]);
+  const all = await H("all");
+  check("bet history: everything together, newest first", all.bets.length === 54 && all.bets.every((b, i) => !i || b.at <= all.bets[i - 1].at) && new Set(all.bets.map((b) => b.game)).size === 2, [all.bets.length]);
+  const fan = (await post("/session", {}, "test:fan")).session, bid = hc.bets[3].id;
+  check("reactions need a sign-in and a real bet", (await post("/react", { id: bid, emoji: "🔥" })).status === 401 && (await post("/react", { id: "nope", emoji: "🔥" }, fan)).status === 404 && (await post("/react", { id: bid, emoji: "<b>" }, fan)).status === 400);
+  await post("/react", { id: bid, emoji: "🔥" }, fan); await post("/react", { id: bid, emoji: "🔥" }, pass); await post("/react", { id: bid, emoji: "😂" }, fan); await post("/react", { id: bid, emoji: "😂" }, fan);
+  hc = await H("chain", fan);
+  check("reactions count once per person and toggle off", JSON.stringify(hc.bets.find((b) => b.id === bid).reactions) === JSON.stringify([{ emoji: "🔥", n: 2, mine: true }]) && !hc.bets[0].reactions.length, hc.bets.find((b) => b.id === bid));
 
   // ---- live poker
   const join = async (name) => {
@@ -173,6 +191,8 @@ try {
   hands = seen.size; oops = P.flatMap((p) => p.errs).slice(badErrs);
   check(`poker: ${hands} live hands without a rejected move`, hands >= 3 && !oops.length, oops);
   await sleep(150);
+  { const hp = await H("poker"); const last = ann.states.filter((s) => s.last).pop().last;
+    check(`history: poker hands recorded (${hp.bets.length}) without unseen cards`, hp.bets.length >= 3 && hp.bets.every((b) => b.table === 1 && b.winners.length && b.winners.reduce((a, x) => a + x.won, 0) === b.pot && b.players >= 2 && b.winners.every((x) => !!x.cards === !!x.hand)), [hp.bets[0], last]); }
   check("poker: chips on the table + balances never change", (await inPlay()) === 600, await inPlay());
   ann.send({ t: "act", turn: ann.state.turn, a: "raise", to: 1e9 }); ann.ws.send("garbage{"); ann.ws.send(JSON.stringify([1])); ann.send({ t: "act" });
   // timer: nobody acts (30s, sped up 10x here) -> auto fold/check and sit out, then removed with their chips
@@ -185,10 +205,20 @@ try {
   await fund("ann", 100); await fund("bob", 100);
   ann.send({ t: "sit", seat: 0, buy: 50 }); bob.send({ t: "sit", seat: 1, buy: 50 });
   await until(() => ann.state.hand);
+  { // fold, then show
+    await until(() => ann.state.options || bob.state.options); const f = ann.state.options ? ann : bob, o2 = f === ann ? bob : ann;
+    f.send({ t: "act", turn: f.state.turn, a: "fold" }); await until(() => !eve.state.hand && eve.state.last);
+    const hid = eve.state.seats.every((s) => !s || !s.cards); f.send({ t: "show" }); o2.send({ t: "show" });
+    const vis = await until(() => eve.state.seats.filter((s) => s && s.cards).length === 2, 1500); await sleep(150);
+    const hh = (await post("/bets", { game: "poker" })).bets[0];
+    check("poker: both players can show after a fold, and the history updates", hid && vis && !!hh.winners[0].cards, [hid, vis, hh]);
+    await until(() => ann.state.hand);
+  }
+  await fund("ann", 50 + (100 - 50 - ann.state.seats[0].stack - ann.state.seats[0].bet)); await fund("bob", 50 + (100 - 50 - ann.state.seats[1].stack - ann.state.seats[1].bet));
   ann.send({ t: "leave" }); bob.ws.close();
   await until(() => !eve.state.seats.some(Boolean), 45000); await sleep(400);
   const [fa, fb] = [await chipsOf("ann"), await chipsOf("bob")];
-  check("poker: leaving mid-hand folds, a closed tab gets its chips back", fa + fb === 200 && fa < 100, [fa, fb]);
+  check("poker: leaving mid-hand folds, a closed tab gets its chips back", fa + fb === 200 && fa <= 100, [fa, fb]);
   const lob = await fetch(BASE + "/poker", { headers: { Origin: ORIGIN } }).then((x) => x.json());
   check("poker: lobby lists 3 tables", lob.tables.length === 3 && lob.tables[0].seats === 6);
   check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));

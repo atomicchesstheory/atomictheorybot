@@ -11,6 +11,7 @@ import { getSettings } from "./db.js";
 import { exchangeFromSite } from "./chips.js";
 import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
 import { wager } from "./wagers.js";
+import { recentBets, react } from "./bets.js";
 import { TABLES } from "./pokertable.js";
 import { croupier } from "./croupier.js";
 
@@ -36,6 +37,8 @@ export default {
     if (url.pathname === "/exchange") return siteEndpoint(request, env, (body) => exchangeFromSite(request, env, body));
     if (url.pathname === "/session") return siteEndpoint(request, env, (body) => openSession(request, env, body));
     if (url.pathname === "/wager") return siteEndpoint(request, env, async (body) => wager(env, await sessionOf(request, env), body));
+    if (url.pathname === "/bets") return siteEndpoint(request, env, async (body) => recentBets(env, await sessionOf(request, env), body));
+    if (url.pathname === "/react") return siteEndpoint(request, env, async (body) => react(env, await sessionOf(request, env), body));
     if (url.pathname === "/poker") return siteEndpoint(request, env, async () => ({ tables: await Promise.all(TABLES.map(async (n) => ({ n, ...(await (await table(env, n).fetch("https://do/info")).json()) }))) }), "GET");
     const pt = url.pathname.match(/^\/poker\/(\d)$/);
     if (pt && TABLES.includes(Number(pt[1]))) return originOk(request, env) ? table(env, pt[1]).fetch(request) : new Response("Forbidden", { status: 403 });
