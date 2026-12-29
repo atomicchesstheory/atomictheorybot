@@ -5,7 +5,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM,
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { exchange, WORTH, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
-import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, lotteryPlayers, TICKET } from "./croupier.js";
+import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, lotteryPlayers, lotteryStats, potText, TICKET } from "./croupier.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -228,11 +228,23 @@ const COMMANDS = {
       const n = await lotteryInfo(env, undefined, a.acct);
       return reply(`🎟️ <@${me.id}> bought **${count}** ticket${count === 1 ? "" : "s"} and now has **${n.mine}** of ${n.tickets}. Pot: ${fmt(n.pot, "chips")}. Drawing <t:${draws}:R>.`);
     }
+    const safe = (x) => String(x).replace(/[\\*_~`|<>]/g, "\\$&");
+    if (sub.name === "stats") {
+      const s = await lotteryStats(env), num = (x) => x.toLocaleString("en-US");
+      const date = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+      return reply({ embeds: [{ title: "🎟️ Lottery stats", color: 0x5865f2, description: s.draws ? `**${num(s.draws)}** drawing${s.draws === 1 ? "" : "s"} · ${fmt(s.paid, "chips")} won in total · biggest win ${fmt(s.best, "chips")}` : "No drawings yet.",
+        fields: s.draws ? [
+          { name: "Most won", value: s.top.map((p, k) => `${k + 1}. **${safe(p.name)}**: ${num(p.won)} chips, ${p.wins} win${p.wins === 1 ? "" : "s"}`).join("\n").slice(0, 1024) },
+          { name: s.draws > 10 ? "Last 10 lotteries" : "Past lotteries", value: s.past.map((d) => `${date(d.day)}: **${safe(d.name)}** won ${num(d.prize)} (${d.won_with} of ${num(d.tickets)} tickets, ${d.players} player${d.players === 1 ? "" : "s"})`).join("\n").slice(0, 1024) },
+        ] : [] }] });
+    }
     const [n, who] = await Promise.all([lotteryInfo(env), lotteryPlayers(env)]);
     const lines = who.slice(0, 50).map((p) => `${String(p.name).replace(/[\\*_~`|<>]/g, "\\$&")}: **${p.tickets}** ticket${p.tickets === 1 ? "" : "s"}, **${Math.round((1000 * p.tickets) / n.tickets) / 10}%** chance`);
     if (who.length > 50) lines.push(`and ${who.length - 50} more`);
     if (!who.length) lines.push("No tickets sold yet today.");
-    return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `Pot: ${fmt(n.pot, "chips")} from **${n.players}** player${n.players === 1 ? "" : "s"} (the winner gets ${fmt(n.prize, "chips")} after the 2% rake)
+    return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `${potText(n)}
+
+**Players**
 ${lines.join("\n")}
 Drawing <t:${draws}:R>. Buy tickets with \`/lottery buy\` (${TICKET} each).` }] });
   },

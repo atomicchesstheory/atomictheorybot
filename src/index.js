@@ -54,7 +54,7 @@ export default {
       const name = rm[1].toLowerCase(), alt = await env.DB.prepare("SELECT main FROM aliases WHERE alt = ?").bind(name).first();
       return env.ROOM.get(env.ROOM.idFromName(alt ? alt.main : name)).fetch(request);
     }
-    if (env.DRY_RUN && url.pathname === "/__test/lottery") return croupier(env, "lottery").fetch("https://do/lottery?now=1"); // local tests only
+    if (env.DRY_RUN && url.pathname === "/__test/lottery") return croupier(env, "lottery").fetch("https://do/lottery?now=1&t=" + (url.searchParams.get("t") || "") + (url.searchParams.has("old") ? "&old=1" : "")); // local tests only
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }

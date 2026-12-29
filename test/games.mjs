@@ -5,6 +5,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { writeFileSync, rmSync } from "node:fs";
 import * as W from "../src/wagers.js";
 import * as C from "../src/croupier.js";
+import { dayStart, nextDayStart, dayKey } from "../src/db.js";
 
 const PORT = 8796, BASE = `http://127.0.0.1:${PORT}`, DIR = ".wrangler/games", ENV = ".dev.vars.games", ORIGIN = "https://atomicchesstheory.com";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -48,7 +49,13 @@ try {
   ok = true; worst = 0;
   for (let b = W.BOMBS[0]; b <= W.BOMBS[1]; b++) { live = 1; for (let k = 1; k <= W.mineMax(b); k++) { live *= (16 - b - k + 1) / (16 - k + 1); worst = Math.max(worst, W.mineMult(b, k)); if (Math.abs(live * W.mineMult(b, k) - 0.97) > 1e-9) ok = false; } }
   check("minefield: 97% return for 1 to 12 bombs, never over 50x", ok && worst <= 50, worst);
-  check("lottery: 2% rake rounded down, none for a lone player", C.lotteryPrize(1000, 5) === 980 && C.lotteryPrize(245, 2) === 241 && C.lotteryPrize(45, 3) === 45 && C.lotteryPrize(500, 1) === 500);
+  // midnight Central, also on the days the clocks change (14 March and 7 November 2027)
+  const iso = (x) => new Date(x).toISOString().slice(0, 16), T = (x) => Date.parse(x + ":00Z");
+  check("days start at midnight Central, also when the clocks change",
+    iso(dayStart(T("2027-03-14T18:00"))) === "2027-03-14T06:00" && iso(nextDayStart(T("2027-03-14T18:00"))) === "2027-03-15T05:00" && iso(nextDayStart(T("2027-03-13T20:00"))) === "2027-03-14T06:00"
+    && iso(dayStart(T("2027-11-07T18:00"))) === "2027-11-07T05:00" && iso(nextDayStart(T("2027-11-07T18:00"))) === "2027-11-08T06:00" && iso(nextDayStart(T("2027-11-06T20:00"))) === "2027-11-07T05:00" && iso(dayStart(T("2026-12-29T07:00"))) === "2026-12-29T06:00");
+  check("lottery: 3% rake rounded down, none for a lone player", C.lotteryPrize(1000, 5) === 970 && C.lotteryPrize(100, 2) === 97 && C.lotteryPrize(40, 3) === 39 && C.lotteryPrize(500, 1) === 500);
+  check("lottery: updates at 6am, noon, 6pm, 11:30pm and 11:55pm", C.updateTimes(T("2026-12-29T18:30")).map((x) => iso(x)).join() === "2026-12-29T12:00,2026-12-29T18:00,2026-12-30T00:00,2026-12-30T05:30,2026-12-30T05:55");
 
   // ---- roulette through Discord
   await fund("d:9001", 1000); await fund("d:9002", 1000); await fund("d:9003", 3);
@@ -80,18 +87,34 @@ try {
   await cmd("lottery", sub("buy", o("tickets", 10, 4)), "9002");
   r = await cmd("lottery", sub("info"), "9002");
   check("lottery: info is posted for everyone", !r.data.flags, text(r));
-  check("lottery: pot, prize after rake and odds", text(r).includes("**250**") && text(r).includes("**245**") && text(r).includes("**20%**"), text(r));
+  // 1% of what was lost in the four games today, and nothing else, goes in the pot
+  const roul = Number((text(r).match(/1% of the ([\d,]+) chips lost/) || [])[1].replace(/,/g, "")), at = Date.now();
+  await sql(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ('x','chips',-1000,'blackjack','t',${at}),('x','chips',-600,'Minefield','t',${at}),('y','chips',-450,'Chain Reaction','t',${at}),
+    ('y','chips',900,'Chain Reaction','t',${at}),('x','chips',-5000,'poker buy-in','t',${at}),('x','chips',-700,'rock paper scissors','t',${at}),('x','electrons',-800,'blackjack','t',${at}),('x','chips',-9000,'roulette','t',${dayStart(at) - 1000})`);
+  const lost = roul + 2050, bonus = Math.floor(lost / 100), pot = 250 + bonus;
+  r = await cmd("lottery", sub("info"), "9002");
+  check("lottery: pot is tickets plus 1% of today's losses in the four games", text(r).includes(`**${pot}**`) && text(r).includes(`Tickets: **250**`) && text(r).includes(`Bets: **${bonus}** (1% of the ${lost.toLocaleString("en-US")} chips`) && text(r).includes(`Winner gets: **${pot - Math.floor(pot * 0.03 + 1e-9)}**`), [text(r), lost]);
   check("lottery: info lists everyone with tickets, most first", /\*\*40\*\* tickets, \*\*80%\*\*[^]*\*\*10\*\* tickets, \*\*20%\*\*/.test(text(r)), text(r));
   await fetch(BASE + "/__test/lottery"); await sleep(800);
   check("lottery: nothing is drawn before midnight", (await chipsD("9001")) + (await chipsD("9002")) === 750);
   r = await cmd("config", sub("lottery", o("channel", "777", 7)), "9001", "32"); await sleep(800);
   check("lottery: posts the opening once a channel is set", (log.match(/POST \/channels\/777.*The daily lottery is open/g) || []).length === 1, text(r));
-  await sql("UPDATE lottery_tickets SET day = '2020-01-01'"); // as if midnight passed
+  // the day's updates, on a pretend clock
+  const posts = (re) => (log.match(re) || []).length, ds = dayStart(), dz = nextDayStart();
+  for (const x of [ds + 5.9 * 3600e3, ds + 6 * 3600e3 + 1000, ds + 6.1 * 3600e3, ds + 18.2 * 3600e3, dz - 1790e3, dz - 1700e3, dz - 299e3, dz - 100e3]) { await fetch(BASE + "/__test/lottery?t=" + Math.round(x)); await sleep(350); }
+  check("lottery: pot updates go out once each, and only the latest if some were missed", posts(/Lottery pot update/g) === 2 && posts(/closes in 30 minutes/g) === 1 && posts(/closes in 5 minutes/g) === 1 && posts(/New lottery rules/g) === 0, [posts(/Lottery pot update/g), posts(/closes in 30/g), posts(/closes in 5 min/g), posts(/New lottery rules/g)]);
+  await sql("UPDATE lottery_tickets SET day = '2020-01-01'"); await sql("UPDATE ledger SET at = " + Date.parse("2020-01-01T18:00:00Z") + " WHERE ref = 't' OR reason = 'roulette'"); // as if midnight passed
   await fetch(BASE + "/__test/lottery"); await sleep(1500); await fetch(BASE + "/__test/lottery"); await sleep(800);
   const [a1, a2] = [await chipsD("9001"), await chipsD("9002")];
-  check("lottery: one winner gets pot minus 2%, paid exactly once", a1 + a2 === 750 + 245 && (a1 === 545 || a2 === 695), [a1, a2]);
+  const full = 250 + Math.floor((lost + 9000) / 100), won = full - Math.floor(full * 0.03 + 1e-9); // all of that day's roulette moved along with it
+  check("lottery: one winner gets the pot minus 3%, paid exactly once", a1 + a2 === 750 + won && (a1 === 300 + won || a2 === 450 + won), [a1, a2, won]);
+  r = await cmd("lottery", sub("stats"), "9002");
+  check("lottery: stats show past draws and who won the most, for everyone", !r.data.flags && r.data.embeds[0].fields.length === 2 && text(r).includes(`won ${won} (`) && text(r).includes(`${won} chips, 1 win`) && text(r).includes("Jan 1"), text(r));
   r = await cmd("lottery", sub("info"), "9002");
-  check("lottery: the winner has one free ticket for the next day", text(r).includes("from **1** player") && text(r).includes("**1** ticket, **100%**") && log.includes("Plus a free ticket"), text(r));
+  check("lottery: the winner has one free ticket for the next day", text(r).includes("(1 from 1 player)") && text(r).includes("**1** ticket, **100%**") && log.includes("Plus a free ticket"), text(r));
+  await fetch(BASE + "/__test/lottery?old=1&t=" + (dayStart() + 20 * 60e3)); await sleep(500); await fetch(BASE + "/__test/lottery?t=" + (dayStart() + 30 * 60e3)); await sleep(500);
+  console.log((log.match(/.*New lottery rules.*/) || [""])[0].slice(0, 1500));
+  check("lottery: a running lottery gets one message about the new rules", posts(/New lottery rules/g) === 1 && posts(/Lottery pot update/g) === 2);
   check("lottery: countdown, spinning names, then the winner", /Drawing in \*\*1\*\*/.test(log) && /🎰 \*\*u900/.test(log) && (log.match(/Lottery winner/g) || []).length === 1 && (log.match(/daily lottery is open/g) || []).length === 1);
 
   // ---- website sign-in and games

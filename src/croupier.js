@@ -3,7 +3,7 @@
 // and animates the messages.
 
 import { api } from "./discord.js";
-import { getSettings, getBalance, dayKey, nextDayStart, fmt } from "./db.js";
+import { getSettings, getBalance, dayKey, dayStart, nextDayStart, fmt } from "./db.js";
 import { randInt } from "./chips.js";
 
 const esc = (s) => String(s).replace(/([*_`~|\\])/g, "\\$1");
@@ -107,18 +107,29 @@ async function runSpin(env, id) {
 
 // ---- daily lottery ---------------------------------------------------------------------------
 // Tickets go on sale at midnight Central and one ticket is drawn at the next midnight.
-// The winner takes the pot minus a 2% rake (rounded down). If only one person entered they
-// just get their chips back.
+// The winner takes the pot minus a 3% rake (rounded down), and a free ticket for the next day.
+// If only one person entered there's no rake.
 
-export const TICKET = 5, MAX_TICKETS = 500, RAKE = 0.02, WARN_MS = 5 * 60000;
-export const lotteryPrize = (pot, players) => pot - (players > 1 ? Math.floor(pot * RAKE) : 0);
+export const TICKET = 5, MAX_TICKETS = 500, LOSS_SHARE = 0.01, RAKE = 0.03;
+export const lotteryPrize = (pot, players) => pot - (players > 1 ? Math.floor(pot * RAKE + 1e-9) : 0);
 
+// A day's pot: every ticket bought, plus 1% of the chips lost that day in the four games
+// against the house. Losses come from the ledger, so the pot can always be recounted.
 export async function lotteryInfo(env, day = dayKey(), acct = null) {
-  const r = await env.DB.prepare(`SELECT COALESCE(SUM(tickets), 0) AS tickets, COUNT(DISTINCT acct) AS players, COALESCE(SUM(CASE WHEN acct = ? THEN tickets END), 0) AS mine
-    FROM lottery_tickets WHERE day = ?`).bind(acct, day).first();
-  const pot = r.tickets * TICKET;
-  return { ...r, pot, prize: lotteryPrize(pot, r.players) };
+  const from = dayStart(Date.parse(day + "T18:00:00Z")), to = nextDayStart(from);
+  const [t, l] = await env.DB.batch([
+    env.DB.prepare(`SELECT COALESCE(SUM(tickets), 0) AS tickets, COUNT(DISTINCT acct) AS players, COALESCE(SUM(CASE WHEN acct = ? THEN tickets END), 0) AS mine
+      FROM lottery_tickets WHERE day = ?`).bind(acct, day),
+    env.DB.prepare(`SELECT COALESCE(SUM(-amount), 0) AS lost FROM ledger WHERE currency = 'chips' AND amount < 0
+      AND reason IN ('roulette', 'blackjack', 'Minefield', 'Chain Reaction') AND at >= ? AND at < ?`).bind(from, to),
+  ]);
+  const r = t.results[0], { lost } = l.results[0], bonus = Math.floor(lost * LOSS_SHARE + 1e-9), sold = r.tickets * TICKET;
+  return { ...r, sold, lost, bonus, pot: sold + bonus, prize: lotteryPrize(sold + bonus, r.players) };
 }
+// The pot in words, the same everywhere.
+export const potText = (i) => `Pot: ${fmt(i.pot, "chips")}
+Tickets: **${n(i.sold)}** (${n(i.tickets)} from ${n(i.players)} player${i.players === 1 ? "" : "s"})
+Bets: **${n(i.bonus)}** (1% of the ${n(i.lost)} chips lost today in roulette, blackjack, Minefield and Chain Reaction)${i.players > 1 ? `\nWinner gets: **${n(i.prize)}** after the 3% rake` : ""}`;
 
 export async function buyTickets(env, { acct, name, discordId }, count) {
   const now = Date.now(), cost = count * TICKET, day = dayKey(now);
@@ -128,6 +139,16 @@ export async function buyTickets(env, { acct, name, discordId }, count) {
     env.DB.prepare("INSERT INTO ledger (acct, currency, amount, reason, ref, at) SELECT ?, 'chips', ?, 'lottery tickets', ?, ? WHERE changes() = 1").bind(acct, -cost, "lottery:" + day, now),
   ]);
   return res[1].meta.changes === 1;
+}
+
+// Past draws and who has won the most.
+export async function lotteryStats(env) {
+  const [all, past, top] = await env.DB.batch([
+    env.DB.prepare("SELECT COUNT(*) AS draws, COALESCE(SUM(prize), 0) AS paid, COALESCE(MAX(prize), 0) AS best FROM lottery_draws"),
+    env.DB.prepare("SELECT d.day, d.prize, d.players, d.tickets, d.won_with, COALESCE(b.display, d.name) AS name FROM lottery_draws d LEFT JOIN balances b ON b.acct = d.acct ORDER BY d.day DESC LIMIT 10"),
+    env.DB.prepare("SELECT COALESCE(b.display, MAX(d.name)) AS name, SUM(d.prize) AS won, COUNT(*) AS wins FROM lottery_draws d LEFT JOIN balances b ON b.acct = d.acct GROUP BY d.acct ORDER BY won DESC, wins DESC LIMIT 10"),
+  ]);
+  return { ...all.results[0], past: past.results, top: top.results };
 }
 
 // Everyone holding tickets, most first.
@@ -141,7 +162,7 @@ export async function drawDay(env, day) {
   if (!tickets) return null;
   let k = randInt(tickets), win = results[0];
   for (const r of results) { if (k < r.tickets) { win = r; break; } k -= r.tickets; }
-  const pot = tickets * TICKET, prize = lotteryPrize(pot, results.length), now = Date.now();
+  const { pot, prize } = await lotteryInfo(env, day), now = Date.now();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO lottery_draws (day, acct, name, discord_id, won_with, tickets, players, pot, prize, posted, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)")
       .bind(day, win.acct, win.name, win.discord_id, win.tickets, tickets, results.length, pot, prize, now), // fails (and pays nothing) if this day was already drawn
@@ -159,7 +180,7 @@ const embed = (title, description, color) => ({ allowed_mentions: { parse: [] },
 
 async function postDraw(env, ch, d) {
   const { results: names } = await env.DB.prepare("SELECT DISTINCT name FROM lottery_tickets WHERE day = ? LIMIT 40").bind(d.day).all();
-  const head = `**${n(d.tickets)}** ticket${d.tickets === 1 ? "" : "s"} from **${d.players}** player${d.players === 1 ? "" : "s"} · pot ${fmt(d.pot, "chips")}`;
+  const head = `**${n(d.tickets)}** ticket${d.tickets === 1 ? "" : "s"} from **${d.players}** player${d.players === 1 ? "" : "s"} · pot ${fmt(d.pot, "chips")}${d.pot > d.tickets * TICKET ? ` (**${n(d.pot - d.tickets * TICKET)}** from bets)` : ""}`;
   const msg = await api(env, "POST", `/channels/${ch}/messages`, embed("🎟️ Lottery drawing", `${head}\n\nDrawing in **3**…`, 0xf0b232));
   const edit = (title, text, color) => api(env, "PATCH", `/channels/${ch}/messages/${msg.id}`, embed(title, text, color));
   try { // the countdown and spinning names are for show, so a hiccup here doesn't matter
@@ -168,12 +189,16 @@ async function postDraw(env, ch, d) {
     await wait(env, 2200);
   } catch (e) { console.error("lottery animation", e.message); }
   const odds = (100 * d.won_with) / d.tickets, rake = d.pot - d.prize;
-  await edit("🎉 Lottery winner", `${head}\n\n🏆 **${esc(d.name)}**${d.discord_id ? ` <@${d.discord_id}>` : ""} wins ${fmt(d.prize, "chips")}!\n-# ${n(d.won_with)} ticket${d.won_with === 1 ? "" : "s"}, a ${odds < 1 ? odds.toFixed(1) : Math.round(odds)}% chance${rake ? ` · 2% rake: ${n(rake)}` : ""}${d.players > 1 ? "\n🎟️ Plus a free ticket for the next lottery" : ""}`, 0x23a55a);
+  await edit("🎉 Lottery winner", `${head}\n\n🏆 **${esc(d.name)}**${d.discord_id ? ` <@${d.discord_id}>` : ""} wins ${fmt(d.prize, "chips")}!\n-# ${n(d.won_with)} ticket${d.won_with === 1 ? "" : "s"}, a ${odds < 1 ? odds.toFixed(1) : Math.round(odds)}% chance${rake ? ` · 3% rake: ${n(rake)}` : ""}${d.players > 1 ? "\n🎟️ Plus a free ticket for the next lottery" : ""}`, 0x23a55a);
 }
 
+// Pot updates go out every 6 hours, then 30 and 5 minutes before the drawing.
+export const updateTimes = (now) => { const a = dayStart(now), z = nextDayStart(now); return [a + 6 * 3600e3, a + 12 * 3600e3, a + 18 * 3600e3, z - 30 * 60e3, z - 5 * 60e3]; };
+const RULES = 2; // goes up when the rules change: the channel gets one message about it
+
 // Do whatever is due, and return when to wake up next.
-async function lotteryTick(env, storage) {
-  const s = await getSettings(env), ch = s.lottery_channel, now = Date.now(), today = dayKey(now), next = nextDayStart(now);
+async function lotteryTick(env, storage, now = Date.now()) {
+  const s = await getSettings(env), ch = s.lottery_channel, today = dayKey(now), next = nextDayStart(now);
   let retry = false;
   const { results: due } = await env.DB.prepare("SELECT DISTINCT day FROM lottery_tickets WHERE day < ? AND day NOT IN (SELECT day FROM lottery_draws)").bind(today).all();
   for (const { day } of due) try { await drawDay(env, day); } catch (e) { console.error("draw " + day, e); retry = true; }
@@ -181,16 +206,25 @@ async function lotteryTick(env, storage) {
     const say = async (what, fn) => { try { await fn(); return true; } catch (e) { console.error(what, e.message); await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('lottery_error', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(e.message.slice(0, 300)).run(); retry = true; return false; } };
     const { results: draws } = await env.DB.prepare("SELECT * FROM lottery_draws WHERE posted = 0 ORDER BY day").all();
     for (const d of draws) if (now - d.at > 864e5 || (await say("lottery result", () => postDraw(env, ch, d)))) await env.DB.prepare("UPDATE lottery_draws SET posted = 1 WHERE day = ?").bind(d.day).run();
-    if ((await storage.get("opened")) !== today + ch && (await say("lottery open", async () => {
-      const i = await lotteryInfo(env);
-      await api(env, "POST", `/channels/${ch}/messages`, embed("🎟️ The daily lottery is open", `Tickets are ${fmt(TICKET, "chips")} each: \`/lottery buy\`\nOne ticket wins the whole pot (minus a 2% rake), so more tickets means better odds. The winner also gets a free ticket for the next day.${i.pot ? `\nPot so far: ${fmt(i.pot, "chips")}` : ""}\n\nDrawing ${stamp(next, "R")} (${stamp(next, "t")}).`, 0x5865f2));
-    }))) await storage.put("opened", today + ch);
-    if (now >= next - WARN_MS && (await storage.get("warned")) !== today && (await say("lottery warning", async () => {
-      const i = await lotteryInfo(env);
-      await api(env, "POST", `/channels/${ch}/messages`, embed("⏰ Lottery closes in 5 minutes", `${i.tickets ? `Pot: ${fmt(i.pot, "chips")} from **${i.players}** player${i.players === 1 ? "" : "s"}.` : "Nobody has a ticket yet!"}\nLast chance: \`/lottery buy\`\n\nDrawing ${stamp(next, "R")}.`, 0xf0b232));
-    }))) await storage.put("warned", today);
+    const times = updateTimes(now), due = times.filter((t) => t <= now).length; // how many updates should be out by now
+    const rules = `- **1% of all chips lost** that day in roulette, blackjack, Minefield and Chain Reaction is added to the pot.
+- The rake is **3%** of the pot, the same as the house edge in Chain Reaction and Minefield. The winner gets the rest.
+- The winner also gets a free ticket for the next day.
+- The pot is posted here every 6 hours, and 30 and 5 minutes before the drawing.`;
+    const isOpen = (await storage.get("opened")) === today + ch;
+    if (isOpen && (await storage.get("rules")) !== RULES && (await say("lottery rules", async () => {
+      await api(env, "POST", `/channels/${ch}/messages`, embed("📢 New lottery rules, starting with today's drawing", `${rules}\n\n${potText(await lotteryInfo(env, today))}\n\nTickets are still ${fmt(TICKET, "chips")} each: \`/lottery buy\`. See who's in with \`/lottery info\` and past winners with \`/lottery stats\`.\nDrawing ${stamp(next, "R")} (${stamp(next, "t")}).`, 0x5865f2));
+    }))) { await storage.put("rules", RULES); await storage.put("updates", today + ":" + due); }
+    if (!isOpen && (await say("lottery open", async () => {
+      await api(env, "POST", `/channels/${ch}/messages`, embed("🎟️ The daily lottery is open", `Tickets are ${fmt(TICKET, "chips")} each: \`/lottery buy\`. One ticket wins, so more tickets means better odds.\n${rules}\n\n${potText(await lotteryInfo(env, today))}\n\nDrawing ${stamp(next, "R")} (${stamp(next, "t")}).`, 0x5865f2));
+    }))) { await storage.put("opened", today + ch); await storage.put("rules", RULES); await storage.put("updates", today + ":" + due); }
+    const [day, sent] = String((await storage.get("updates")) || "").split(":");
+    if (due > (day === today ? Number(sent) : 0) && (await say("lottery update", async () => { // only the latest one, if some were missed
+      const i = await lotteryInfo(env, today), mins = { 4: 30, 5: 5 }[due];
+      await api(env, "POST", `/channels/${ch}/messages`, embed(mins ? `⏰ Lottery closes in ${mins} minutes` : "🎟️ Lottery pot update", `${potText(i)}${i.tickets ? "" : "\n\nNobody has a ticket yet!"}\n\n${mins ? "Last chance" : "Buy tickets"}: \`/lottery buy\`\nDrawing ${stamp(next, "R")}.`, mins ? 0xf0b232 : 0x5865f2));
+    }))) await storage.put("updates", today + ":" + due);
   }
-  const t = Date.now(), wake = t < next - WARN_MS ? next - WARN_MS : next + 2000;
+  const wake = updateTimes(now).find((t) => t > now) || next + 2000, t = now;
   return retry ? Math.min(wake, t + 5 * 60000) : wake;
 }
 
@@ -202,7 +236,11 @@ export class Croupier {
     else if (url.pathname === "/lottery") { // called every 10 minutes by the bot, and when the channel changes
       const ch = url.searchParams.get("ch"), moved = ch && ch !== (await this.ctx.storage.get("channel"));
       if (moved) await this.ctx.storage.put("channel", ch); // new channel: post the opening there right away
-      if (moved || url.searchParams.get("now") || !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 100);
+      if (this.env.DRY_RUN && url.searchParams.get("old")) await this.ctx.storage.delete(["rules", "clock", "updates"]); // local tests only: as before the rules changed
+      const fresh = (await this.ctx.storage.get("clock")) !== RULES; // the timetable changed: don't sleep until the old alarm
+      if (fresh) await this.ctx.storage.put("clock", RULES);
+      if (this.env.DRY_RUN && url.searchParams.get("t")) await this.ctx.storage.put("testnow", Number(url.searchParams.get("t"))); // local tests only
+      if (moved || fresh || url.searchParams.get("now") || !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 100);
     }
     return new Response("ok");
   }
@@ -210,7 +248,11 @@ export class Croupier {
     const spin = await this.ctx.storage.get("spin");
     if (spin) { await runSpin(this.env, spin); await this.ctx.storage.deleteAll(); return; }
     let wake = Date.now() + 5 * 60000;
-    try { wake = await lotteryTick(this.env, this.ctx.storage); } catch (e) { console.error("lottery", e); }
+    try { 
+      const t = this.env.DRY_RUN ? await this.ctx.storage.get("testnow") : undefined;
+      if (t) await this.ctx.storage.delete("testnow");
+      wake = await lotteryTick(this.env, this.ctx.storage, t);
+    } catch (e) { console.error("lottery", e); }
     await this.ctx.storage.setAlarm(wake);
   }
 }

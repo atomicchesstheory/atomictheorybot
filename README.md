@@ -37,7 +37,7 @@ It runs free on Cloudflare Workers with a D1 database, and needs no always-on se
 - `/blackjack bet:<chips>`: fresh deck each hand, dealer stands on 17, blackjack pays 3:2, double allowed, no splits
 - `/rps bet:<chips> pick:<rock|paper|scissors>`: win pays 1:1, a tie returns the bet
 - `/roulette bet:<chips> on:<red|black|...>` or `number:<0|00|1-36>`: American wheel, everyone in the channel shares a 30-second spin
-- `/lottery buy|info`: 5 chips a ticket, drawn at midnight Central, 2% rake. Staff set the channel with `/config lottery`
+- `/lottery buy|info|stats`: 5 chips a ticket, drawn at midnight Central. The pot is every ticket plus 1% of the chips lost that day in roulette, blackjack, Minefield and Chain Reaction, minus a 3% rake (none if only one person entered). The winner also gets a free ticket for the next day. Pot updates every 6 hours and 30 and 5 minutes before. Staff set the channel with `/config lottery`
 
 **Admins** (anyone with Manage Server)
 - `/link @user lichessName` and `/unlink @user`

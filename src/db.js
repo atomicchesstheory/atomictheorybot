@@ -155,6 +155,7 @@ export function mergeStmts(env, fromAcct, toAcct, display, asName = null) {
     env.DB.prepare("DELETE FROM balances WHERE acct = ?").bind(fromAcct),
     env.DB.prepare("UPDATE blackjack SET acct = ? WHERE acct = ? AND status = 'active'").bind(toAcct, fromAcct), // a hand in progress pays the new account
     env.DB.prepare("UPDATE roulette_bets SET acct = ? WHERE acct = ? AND spin_id IN (SELECT id FROM roulette_spins WHERE status <> 'done')").bind(toAcct, fromAcct),
+    env.DB.prepare("UPDATE lottery_draws SET acct = ? WHERE acct = ?").bind(toAcct, fromAcct),
     env.DB.prepare("UPDATE lottery_tickets SET acct = ? WHERE acct = ? AND day NOT IN (SELECT day FROM lottery_draws)").bind(toAcct, fromAcct),
     env.DB.prepare("UPDATE OR IGNORE rounds SET acct = ? WHERE acct = ? AND status = 'active'").bind(toAcct, fromAcct),
     asName
@@ -184,8 +185,12 @@ const DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric"
 const TIME_FMT = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 export const dayKey = (t = Date.now()) => DAY_FMT.format(new Date(t)); // "2026-12-13"
 // when the current Central day started (ms)
-export function dayStart(t = Date.now()) {
+const wall = (t) => { // seconds since midnight on a Central clock
   const p = Object.fromEntries(TIME_FMT.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
-  return t - ((Number(p.hour) % 24) * 3600 + Number(p.minute) * 60 + Number(p.second)) * 1000 - (t % 1000);
+  return (Number(p.hour) % 24) * 3600 + Number(p.minute) * 60 + Number(p.second);
+};
+export function dayStart(t = Date.now()) {
+  const r = t - wall(t) * 1000 - (t % 1000), off = wall(r); // off is an hour when the clocks changed earlier today
+  return off ? r + (off > 43200 ? 86400 - off : -off) * 1000 : r;
 }
 export const nextDayStart = (t = Date.now()) => dayStart(dayStart(t) + 30 * 3600e3);

@@ -44,7 +44,8 @@ export const COMMANDS = [
   { name: "lottery", description: "The daily chips lottery, drawn at midnight Central", ...GUILD_ONLY,
     options: [{ type: 1, name: "buy", description: "Buy tickets (5 chips each)",
         options: [{ type: 4, name: "tickets", description: "How many tickets", required: true, min_value: 1, max_value: 500 }] },
-      { type: 1, name: "info", description: "Today's pot, your tickets and your odds" }] },
+      { type: 1, name: "info", description: "Today's pot and everyone's tickets and odds" },
+      { type: 1, name: "stats", description: "Past lotteries and who has won the most" }] },
 
   { name: "link", description: "Link a member to their Lichess account (shows their coins in Discord)", default_member_permissions: ADMIN, ...GUILD_ONLY,
     options: [user("The Discord member"), { type: 3, name: "lichess", description: "Their Lichess username", required: true }] },
