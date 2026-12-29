@@ -176,6 +176,15 @@ try {
   check("history: results are right and nothing secret is sent", hc.bets.every((b) => b.won === (b.payout > 0) && (!b.won || b.payout === Math.floor(40 * b.mult + 1e-9))) && !/"mines":\[|"state"/.test(JSON.stringify([hc, hm])), hc.bets[0]);
   const all = await H("all");
   check("bet history: everything together, newest first", all.bets.length === 54 && all.bets.every((b, i) => !i || b.at <= all.bets[i - 1].at) && new Set(all.bets.map((b) => b.game)).size === 2, [all.bets.length]);
+  // ---- biggest wins and replays
+  const GET = async (p) => { const r = await fetch(BASE + p); return { status: r.status, ...(await r.json()) }; };
+  const top = (await GET("/top")).top, best = (g) => all.bets.filter((b) => b.game === g).map((b) => b.payout - b.bet).filter((x) => x > 0).sort((a, b) => b - a).slice(0, 5).join();
+  check("top 5: the biggest profits of each game, biggest first", ["chain", "mines"].every((g) => top[g].length === 5 && top[g].map((b) => b.payout - b.bet).join() === best(g)) && Array.isArray(top.poker) && Array.isArray(top.blackjack), top);
+  check("top 5: roulette wins show the bet and the result", top.roulette.every((b, i, a) => b.payout > b.bet && b.result && b.pick && (!i || a[i - 1].payout - a[i - 1].bet >= b.payout - b.bet)), top.roulette);
+  const rm = await GET("/replay?id=" + top.mines[0].id), rc = await GET("/replay?id=" + top.chain[0].id);
+  check("replay: Minefield has the squares in order and the bombs, Chain Reaction its odds", rm.open.length === rm.n && rm.mines.length === rm.bombs && !rm.open.some((c) => rm.mines.includes(c)) && rc.n > 0 && rc.base >= 2, [rm, rc]);
+  { const x = await G({ game: "mines", action: "start", bet: 1, bombs: 3 }), hidden = await GET("/replay?id=" + x.round.id);
+    check("replay: a round that's still going on is refused", hidden.status === 404 && !hidden.mines && (await GET("/replay?id=nope")).status === 404 && (await GET("/replay?id=")).status === 404, hidden); }
   const fan = (await post("/session", {}, "test:fan")).session, bid = hc.bets[3].id;
   check("reactions need a sign-in and a real bet", (await post("/react", { id: bid, emoji: "🔥" })).status === 401 && (await post("/react", { id: "nope", emoji: "🔥" }, fan)).status === 404 && (await post("/react", { id: bid, emoji: "<b>" }, fan)).status === 400);
   await post("/react", { id: bid, emoji: "🔥" }, fan); await post("/react", { id: bid, emoji: "🔥" }, pass); await post("/react", { id: bid, emoji: "😂" }, fan); await post("/react", { id: bid, emoji: "😂" }, fan);
@@ -248,6 +257,9 @@ try {
   await sleep(150);
   { const hp = await H("poker"); const last = ann.states.filter((s) => s.last).pop().last;
     check(`history: poker hands recorded (${hp.bets.length}) without unseen cards`, hp.bets.length >= 3 && hp.bets.every((b) => b.table === 1 && b.winners.length && b.winners.reduce((a, x) => a + x.won, 0) === b.pot && b.players >= 2 && b.winners.every((x) => !!x.cards === !!x.hand)), [hp.bets[0], last]); }
+  { const tp = (await GET("/top")).top.poker, rp = await GET("/replay?id=" + encodeURIComponent(tp[0].id)), R = rp.replay;
+    check("top 5: poker by the most won in a hand, with a full replay", tp.every((b, i) => !b.replay && (!i || tp[i - 1].winners[0].won >= b.winners[0].won)) && R && R.log.length > 2 && R.seats.length >= 2 && Object.values(R.won).reduce((a, b) => a + b, 0) === rp.pot && ann.states.every((s) => !s.last || !s.last.replay), rp);
+    const known = new Set(Object.keys(R.shown)); check("replay: only cards the table saw", Object.values(R.shown).every((x) => x.cards.length === 2) && (JSON.stringify(R).match(/"cards"/g) || []).length === known.size, R); }
   check("poker: chips on the table + balances never change", (await inPlay()) === 600, await inPlay());
   ann.send({ t: "act", turn: ann.state.turn, a: "raise", to: 1e9 }); ann.ws.send("garbage{"); ann.ws.send(JSON.stringify([1])); ann.send({ t: "act" });
   // timer: nobody acts (30s, sped up 10x here) -> auto fold/check and sit out, then removed with their chips

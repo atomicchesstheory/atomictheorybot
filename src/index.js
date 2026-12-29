@@ -11,7 +11,7 @@ import { getSettings } from "./db.js";
 import { exchangeFromSite } from "./chips.js";
 import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
 import { wager, liveRounds } from "./wagers.js";
-import { recentBets, react } from "./bets.js";
+import { recentBets, react, topWins, replayOf } from "./bets.js";
 import { TABLES } from "./pokertable.js";
 import { croupier } from "./croupier.js";
 
@@ -33,6 +33,12 @@ export default {
       // public, read-only: how one player earned their coins (Currencies page breakdown)
       return new Response(JSON.stringify(await historyData(env, url.searchParams.get("name") || "")), { headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+    }
+    if (request.method === "GET" && (url.pathname === "/top" || url.pathname === "/replay")) {
+      // public, read-only: biggest wins and replays on the Bet History page
+      const out = url.pathname === "/top" ? await topWins(env) : await replayOf(env, (url.searchParams.get("id") || "").slice(0, 60));
+      return new Response(JSON.stringify(out || { error: "That bet is gone." }), { status: out ? 200 : 404, headers: {
+        "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30" } });
     }
     // website: swap Electrons and chips, sign in for the games, play them
     if (url.pathname === "/exchange") return siteEndpoint(request, env, (body) => exchangeFromSite(request, env, body));

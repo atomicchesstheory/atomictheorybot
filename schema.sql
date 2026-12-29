@@ -150,3 +150,9 @@ CREATE TABLE IF NOT EXISTS lottery_draws (
 CREATE TABLE IF NOT EXISTS poker_hands (id TEXT PRIMARY KEY, tbl INTEGER NOT NULL, info TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS poker_hands_at ON poker_hands (at);
 CREATE TABLE IF NOT EXISTS bet_reactions (bet_id TEXT NOT NULL, acct TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (bet_id, acct, emoji));
+
+-- biggest wins on the Bet History page: only winning bets are indexed, so losing ones cost nothing extra
+CREATE INDEX IF NOT EXISTS rounds_top ON rounds (game, payout - bet) WHERE payout > bet;
+CREATE INDEX IF NOT EXISTS poker_hands_top ON poker_hands (json_extract(info, '$.winners[0].won'));
+CREATE INDEX IF NOT EXISTS blackjack_top ON blackjack (payout - stake) WHERE payout > stake;
+CREATE INDEX IF NOT EXISTS roulette_bets_top ON roulette_bets (payout - amount) WHERE payout > amount;

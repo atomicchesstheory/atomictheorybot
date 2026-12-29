@@ -105,6 +105,15 @@ for (let g = 0, hands = 0; hands < N && !bad; g++) {
     if (bad) break;
     const w = Object.values(t.last.won).reduce((a, b) => a + b, 0);
     if (w !== t.last.pot) bad = ["pot not fully paid", t.last];
+    { // the replay has to end with exactly the chips and board everyone really ended with
+      const r = t.last.replay, end = Object.fromEntries(r.seats.map(([i, , n]) => [i, n]));
+      for (const [i, , n] of r.log) if (i >= 0) end[i] -= n;
+      if (r.back) end[r.back[0]] += r.back[1];
+      for (const i in t.last.won) end[i] += t.last.won[i];
+      const streets = r.log.filter((x) => x[0] < 0).map((x) => x[1]);
+      if (r.seats.some(([i]) => t.seats[i] && t.seats[i].stack !== end[i]) || (streets.pop() || 0) !== t.last.board.length) bad = ["replay doesn't add up", t.last];
+      if (JSON.stringify(P.viewOf(t, null)).includes('"replay"')) bad = "replay sent to the table";
+    }
     if (t.last.parts) { // the explanation has to match what was really paid
       sides++; const each = {}; for (const x of t.last.parts) for (const n of x.winners) each[n] = (each[n] || 0) + x.amount / x.winners.length;
       if (t.last.parts.reduce((a, x) => a + x.amount, 0) !== t.last.pot || Object.entries(t.last.won).some(([i, n]) => Math.abs((each[t.last.names[i]] || 0) - n) >= t.last.parts.length + 1)) bad = ["side pot explanation is wrong", t.last];

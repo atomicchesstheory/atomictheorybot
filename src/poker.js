@@ -91,8 +91,9 @@ export function startHand(t, deck = newDeck()) {
   for (let k = 0; k < 2; k++) for (const i of players) (t.seats[i].cards = t.seats[i].cards || []).push(deck.pop());
   t.handNo++;
   t.last = null;
-  t.hand = { deck, board: [], street: 0, toAct: -1, currentBet: BB, minRaise: BB, sb, bb };
+  t.hand = { deck, board: [], street: 0, toAct: -1, currentBet: BB, minRaise: BB, sb, bb, start: players.map((i) => [i, t.seats[i].name, t.seats[i].stack]), log: [] };
   put(t.seats[sb], SB); put(t.seats[bb], BB);
+  t.hand.log.push([sb, "small blind", t.seats[sb].bet], [bb, "big blind", t.seats[bb].bet]);
   t.seats[sb].did = "small blind"; t.seats[bb].did = "big blind";
   advance(t, bb);
   return true;
@@ -113,7 +114,7 @@ export function options(t) {
 export function act(t, seat, action, to) {
   const h = t.hand;
   if (!h || h.toAct !== seat) return "It's not your turn.";
-  const s = t.seats[seat], o = options(t);
+  const s = t.seats[seat], o = options(t), had = s.stack;
   if (action === "fold") { s.folded = true; s.did = "fold"; }
   else if (action === "check") { if (o.call) return "You can't check, there's a bet to you."; s.did = "check"; }
   else if (action === "call") { if (!o.call) return "There's nothing to call."; put(s, o.call); s.did = s.allIn ? "all in" : "call"; }
@@ -127,13 +128,14 @@ export function act(t, seat, action, to) {
     s.did = s.allIn ? "all in" : opening ? `bet ${to}` : `raise to ${to}`;
   } else return "Unknown action.";
   s.acted = true;
-  said(t, seat, s.did);
+  said(t, seat, s.did, had - s.stack);
   advance(t, seat);
   return null;
 }
 
 // The last thing somebody did, so pages can play the right sound for it.
-const said = (t, seat, did) => { t.acted = { n: ((t.acted && t.acted.n) || 0) + 1, seat, did }; };
+// `log` is the whole hand for the replay: [seat, what, chips put in], or [-1, cards on the board].
+const said = (t, seat, did, paid = 0) => { t.acted = { n: ((t.acted && t.acted.n) || 0) + 1, seat, did }; if (t.hand.log) t.hand.log.push([seat, did, paid]); };
 
 // Fold a player at any moment (they left the table). Works out of turn too.
 export function foldOut(t, seat) {
@@ -167,6 +169,7 @@ function advance(t, from) {
     h.street++;
     h.deck.pop(); // burn
     for (let k = 0; k < (h.street === 1 ? 3 : 1); k++) h.board.push(h.deck.pop());
+    if (h.log) h.log.push([-1, h.board.length]);
     h.currentBet = 0; h.minRaise = stakes(t.level).bb;
     for (const s of t.seats) if (s) { s.bet = 0; s.acted = false; if (canAct(s)) s.did = null; }
     from = t.button;
@@ -177,9 +180,10 @@ function finish(t) {
   const h = t.hand, seats = t.seats, contenders = seats.map((s, i) => i).filter((i) => live(seats[i]));
   // a bet nobody matched goes straight back
   const totals = seats.map((s) => (s ? s.total : 0)).sort((a, b) => b - a);
+  let returned = null;
   if (totals[0] > totals[1]) {
     const s = seats.find((x) => x && x.total === totals[0]), back = totals[0] - totals[1];
-    s.stack += back; s.total -= back;
+    s.stack += back; s.total -= back; returned = [seats.indexOf(s), back];
   }
   const showdown = contenders.length > 1, hands = {}, won = {};
   if (showdown) for (const i of contenders) hands[i] = rankHand([...seats[i].cards, ...h.board]);
@@ -197,6 +201,7 @@ function finish(t) {
     shown: showdown ? Object.fromEntries(contenders.map((i) => [i, { cards: seats[i].cards, hand: hands[i].text }])) : {},
     // who won which pot and who was in for it, when there was more than one
     parts: pots.length > 1 && showdown ? pots.map((p) => ({ amount: p.amount, winners: p.winners.map((i) => seats[i].name), between: p.seats.map((i) => seats[i].name), hand: hands[p.winners[0]].text })) : null,
+    replay: h.log ? { seats: h.start, button: t.button, log: h.log, back: returned } : null, // not sent to the table, only kept for the history
   };
   for (const s of seats) if (s) { s.bet = 0; s.total = 0; s.did = null; }
   t.hand = null;
@@ -230,6 +235,6 @@ export function viewOf(t, acct) {
     hand: h && { board: h.board, street: STREETS[h.street], toAct: h.toAct, currentBet: h.currentBet, pot: potOf(t), pots: potsOf(t).map((p) => ({ amount: p.amount, between: p.seats.map((i) => t.seats[i].name) })) },
     myHand: h && me >= 0 && live(t.seats[me]) ? handText(t.seats[me].cards, h.board) : null,
     options: h && me >= 0 && h.toAct === me ? options(t) : null,
-    acted: t.acted || null, last: t.last, canShow: me >= 0 && canShow(t, me),
+    acted: t.acted || null, last: t.last && { ...t.last, replay: undefined }, canShow: me >= 0 && canShow(t, me),
   };
 }
