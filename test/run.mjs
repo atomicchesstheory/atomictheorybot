@@ -198,6 +198,14 @@ try {
   const ah = await fetch(`${BASE}/history?name=atcly`).then((x) => x.json());
   check("alt payouts are labelled (as Alt) in the history", ah.protons.some((p) => /\(as Basilegg\)/.test(p.reason)), JSON.stringify(ah.protons).slice(0, 300));
 
+  // /links shows alts, whether or not the main account has a Discord member
+  r = await cmd("links");
+  check("/links lists alts of unlinked mains at the bottom", /JakeStateFarm/.test(text(r)) && /no linked member[^]*atcly[^]*alt: basilegg/i.test(text(r)), text(r));
+  await cmd("link", [o("user", "5009", 6), o("lichess", "atcly")]);
+  r = await cmd("links");
+  check("/links shows alts beside the linked main", /→ \*\*(\w+)\*\* \(alt: basilegg\)/i.test(text(r)) && !text(r).includes("no linked member"), text(r));
+  await cmd("unlink", [o("user", "5009", 6)]);
+
   // leaderboard pages
   r = await cmd("leaderboard", [o("currency", "protons"), o("page", 2, 4)]);
   check("/leaderboard page 2", /Page 2 of \d+/.test(JSON.stringify(r)) && /`16\.`/.test(text(r)), JSON.stringify(r).slice(0, 300));

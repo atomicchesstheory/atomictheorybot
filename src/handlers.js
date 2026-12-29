@@ -140,11 +140,24 @@ const COMMANDS = {
 
   async links(i, env) {
     // plain names, no @mentions, so nobody gets highlighted or pinged
-    const { results } = await env.DB.prepare(`SELECT l.discord_id, l.display, COALESCE(l.discord_name, f.name) AS dname FROM links l
-      LEFT JOIN floors f ON f.discord_id = l.discord_id ORDER BY l.display COLLATE NOCASE`).all();
-    const lines = results.map((r) => `${esc(r.dname || "member " + r.discord_id)} → **${esc(r.display)}**`);
-    const text = `**${results.length} linked**\n` + (lines.join("\n") || "Nobody yet. Use /link.");
-    return reply(text.slice(0, 1990), true);
+    const [linked, alts] = (await env.DB.batch([
+      env.DB.prepare(`SELECT l.discord_id, l.lichess, l.display, COALESCE(l.discord_name, f.name) AS dname FROM links l
+        LEFT JOIN floors f ON f.discord_id = l.discord_id ORDER BY l.display COLLATE NOCASE`),
+      env.DB.prepare("SELECT alt, main, main_display FROM aliases ORDER BY main, alt"),
+    ])).map((r) => r.results);
+    const of = {}, mainOf = {};
+    for (const a of alts) { (of[a.main] = of[a.main] || []).push(a.alt); mainOf[a.alt] = a.main_display || a.main; }
+    const altText = (l) => `${l.length > 1 ? "alts" : "alt"}: ${l.map(esc).join(", ")}`;
+    const lines = linked.map((r) => `${esc(r.dname || "member " + r.discord_id)} → **${esc(r.display)}**${of[r.lichess] ? ` (${altText(of[r.lichess])})` : ""}${mainOf[r.lichess] ? ` (alt of ${esc(mainOf[r.lichess])})` : ""}`);
+    // alts whose main account has no Discord member linked
+    const rest = [...new Set(alts.map((a) => a.main))].filter((m) => !linked.some((r) => r.lichess === m))
+      .map((m) => `**${esc(alts.find((a) => a.main === m).main_display || m)}** (${altText(of[m])})`);
+    if (!lines.length) lines.push("Nobody yet. Use /link.");
+    if (rest.length) lines.push("", "**Alts of accounts with no linked member**", ...rest);
+    const total = lines.length; // an embed holds 4,096 characters
+    while (lines.join("\n").length > 3900) lines.pop();
+    if (lines.length < total) lines.push(`…and ${total - lines.length} more lines`);
+    return reply({ embeds: [{ color: 0x5865f2, title: `${linked.length} linked · ${alts.length} alt${alts.length === 1 ? "" : "s"}`, description: lines.join("\n") }] }, true);
   },
 
   async alt(i, env, ctx) {
