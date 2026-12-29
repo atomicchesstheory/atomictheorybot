@@ -7,10 +7,9 @@ import { newTable, newSeat, startHand, act, foldOut, viewOf, canDeal, showCards,
 import { readSession } from "./session.js";
 import { getBalance } from "./db.js";
 import { recordHand } from "./bets.js";
+import { EMOTES, Limits, sendAll, tidy, addMessage, SLOW } from "./room.js";
 
 export const TABLES = [1, 2, 3];
-export const EMOTES = ["👍", "👏", "😂", "😮", "😭", "😡", "🤔", "🔥", "💀"];
-const CHAT_KEEP = 60, CHAT_MAX = 200;
 const TURN_MS = 30000, AWAY_MS = 180000;
 
 // Move chips between a balance and a table exactly once per id. Returns true if it happened now.
@@ -29,7 +28,7 @@ export async function moveChips(env, id, acct, amount, reason) {
 
 export class PokerTable {
   constructor(ctx, env) {
-    this.ctx = ctx; this.env = env;
+    this.ctx = ctx; this.env = env; this.limits = new Limits();
     this.speed = env.DRY_RUN ? Number(env.POKER_SPEED || 0.1) : 1; // local tests run on a faster clock
     ctx.blockConcurrencyWhile(async () => {
       this.t = (await ctx.storage.get("t")) || newTable();
@@ -78,14 +77,12 @@ export class PokerTable {
     if (!who) return this.err(ws, "Sign in to play.");
     const seat = this.t.seats.findIndex((s) => s && s.acct === who.acct), s = this.t.seats[seat];
     if (msg.t === "sit") return this.sit(ws, who, msg.seat, msg.buy);
-    if (msg.t === "chat") return this.say(ws, who, msg.text); // watchers can talk too
-    if (!s) return this.err(ws, "You're not at the table.");
-    if (msg.t === "emote") { // floats over your seat for everyone at the table
-      const now = Date.now(), last = (this.emoted = this.emoted || new Map()).get(who.acct) || 0;
-      if (!EMOTES.includes(msg.e) || now - last < 700) return;
-      this.emoted.set(who.acct, now);
-      return this.tell({ t: "emote", seat, e: msg.e });
+    if (msg.t === "chat") return this.say(ws, who, msg.text); // watchers can talk and react too
+    if (msg.t === "emote") { // floats over your seat, or over the middle of the table if you're watching
+      if (EMOTES.includes(msg.e) && this.limits.canEmote(who.acct)) sendAll(this.ctx, { t: "emote", seat, name: who.name, e: msg.e });
+      return;
     }
+    if (!s) return this.err(ws, "You're not at the table.");
     if (msg.t === "show") {
       if (!showCards(this.t, seat)) return this.sendView(ws);
       if (this.m.nextAt) this.m.nextAt = Math.max(this.m.nextAt, Date.now() + 4000 * this.speed); // give everyone time to look
@@ -109,19 +106,14 @@ export class PokerTable {
   async webSocketClose(ws, code) { try { ws.close(code === 1006 || code === 1005 ? 1000 : code); } catch {} await this.update(); }
   async webSocketError() { await this.update(); }
 
-  tell(m) { const out = JSON.stringify(m); for (const w of this.ctx.getWebSockets()) try { w.send(out); } catch {} }
-
-  // Table chat: the last messages are kept for whoever joins next. At most 5 per 10 seconds each.
-  async say(ws, who, text) {
-    if (typeof text !== "string") return;
-    text = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, (c) => (c === "\u200d" ? c : " ")).replace(/\s+/g, " ").trim().slice(0, CHAT_MAX);
+  // Table chat: the last messages are kept for whoever joins next.
+  async say(ws, who, raw) {
+    const text = tidy(raw);
     if (!text) return;
-    const now = Date.now(), said = (this.said = this.said || new Map()), mine = (said.get(who.acct) || []).filter((x) => now - x < 10000);
-    if (mine.length >= 5) return this.err(ws, "Slow down a little. Try again in a few seconds.");
-    said.set(who.acct, [...mine, now]);
-    const m = { name: who.name, text, at: now };
-    this.chat = [...this.chat, m].slice(-CHAT_KEEP);
-    this.tell({ t: "chat", add: m });
+    if (!this.limits.canChat(who.acct)) return this.err(ws, SLOW);
+    const add = { name: who.name, text, at: Date.now() };
+    this.chat = addMessage(this.chat, add);
+    sendAll(this.ctx, { t: "chat", add });
     await this.ctx.storage.put("chat", this.chat);
   }
 

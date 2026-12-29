@@ -16,6 +16,7 @@ import { TABLES } from "./pokertable.js";
 import { croupier } from "./croupier.js";
 
 export { PokerTable } from "./pokertable.js";
+export { Room } from "./room.js";
 export { Croupier } from "./croupier.js";
 
 const table = (env, n) => env.POKER.get(env.POKER.idFromName("table" + n));
@@ -47,6 +48,12 @@ export default {
     }, "GET");
     const pt = url.pathname.match(/^\/poker\/(\d)$/);
     if (pt && TABLES.includes(Number(pt[1]))) return originOk(request, env) ? table(env, pt[1]).fetch(request) : new Response("Forbidden", { status: 403 });
+    const rm = url.pathname.match(/^\/room\/([\w-]{2,30})$/); // comments and reactions around one player's bets
+    if (rm) {
+      if (!originOk(request, env)) return new Response("Forbidden", { status: 403 });
+      const name = rm[1].toLowerCase(), alt = await env.DB.prepare("SELECT main FROM aliases WHERE alt = ?").bind(name).first();
+      return env.ROOM.get(env.ROOM.idFromName(alt ? alt.main : name)).fetch(request);
+    }
     if (env.DRY_RUN && url.pathname === "/__test/lottery") return croupier(env, "lottery").fetch("https://do/lottery?now=1"); // local tests only
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });

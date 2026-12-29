@@ -156,6 +156,31 @@ try {
   hc = await H("chain", fan);
   check("reactions count once per person and toggle off", JSON.stringify(hc.bets.find((b) => b.id === bid).reactions) === JSON.stringify([{ emoji: "🔥", n: 2, mine: true, who: ["webby"] }]) && !hc.bets[0].reactions.length, hc.bets.find((b) => b.id === bid));
 
+  // ---- comments and reactions while someone plays Chain Reaction or Minefield
+  {
+    const enter = async (room, name) => {
+      const p = { chat: [], emotes: [], errs: [], here: 0 };
+      p.ws = new WebSocket(`ws://127.0.0.1:${PORT}/room/${room}`, { headers: { Origin: ORIGIN } });
+      p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "chat") p.chat = m.all || [...p.chat, m.add]; else if (m.t === "emote") p.emotes.push(m); else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "here") p.here = m.n; };
+      await new Promise((ok, no) => { p.ws.onopen = ok; p.ws.onerror = no; });
+      p.send = (m) => p.ws.send(JSON.stringify(m));
+      if (name) p.send({ t: "auth", pass: (await post("/session", { name }, "test:" + name)).session });
+      await sleep(150); return p;
+    };
+    await sql("INSERT OR REPLACE INTO aliases (alt, main, main_display) VALUES ('webalt', 'webby', 'WebBy')");
+    const host = await enter("WebBy", "webby"), w1 = await enter("webby", "fan"), w2 = await enter("webalt", null), other = await enter("fan", null);
+    w1.send({ t: "chat", text: " go  for it " }); host.send({ t: "chat", text: "ok" }); w1.send({ t: "emote", e: "🔥" }); w1.send({ t: "emote", e: "😂" }); w1.send({ t: "emote", e: "x" }); w2.send({ t: "chat", text: "no" }); w2.send({ t: "emote", e: "🔥" });
+    await sleep(400);
+    const seen = (p) => p.chat.map((m) => m.text).sort().join() === "go for it,ok" && p.emotes.length === 1 && p.emotes[0].name === "fan";
+    check("rooms: player and all watchers see comments and reactions", [host, w1, w2].every(seen) && w2.errs.length === 2 && host.here === 3, [host, w2].map(({ chat, emotes, errs, here }) => ({ chat, emotes, errs, here })));
+    check("rooms: other players' rooms don't", !other.chat.length && !other.emotes.length);
+    w1.ws.close(); await sleep(300);
+    const late = await enter("webby", null);
+    check("rooms: late watchers get the comments, and the count goes down", late.chat.length === 2 && late.here === 3, [late.chat, late.here]);
+    check("rooms: other websites can't connect", (await fetch(BASE + "/room/webby", { headers: { Upgrade: "websocket", Origin: "https://evil.example" } }).then((x) => x.status, () => 403)) === 403);
+    for (const p of [host, w2, other, late]) p.ws.close();
+  }
+
   // ---- live poker
   const join = async (name) => {
     const p = { name, state: null, errs: [], chips: null, states: [] };
@@ -214,10 +239,10 @@ try {
   await fund("dan", 50); let lv = await post("/wager", { game: "mines", action: "start", bet: 5, bombs: 1 }, (await post("/session", {}, "test:dan")).session);
   const liveNow = await fetch(BASE + "/live", { headers: { Origin: ORIGIN } }).then((x) => x.json()), dan = liveNow.rounds.find((x) => x.name === "dan" && x.game === "mines");
   check("live: shows tables and rounds, never the bombs", liveNow.tables.length === 3 && !!dan && dan.round.active && dan.round.mines === null && !JSON.stringify(dan).includes('"state"'), [liveNow, lv]);
-  // emotes: seated players only, known emoji only, not too fast, everyone sees them
+  // emotes: signed-in people only, known emoji only, not too fast, everyone sees them
   await fund("ann", 100); ann.send({ t: "sit", seat: 4, buy: 20 }); await until(() => ann.state.seats[4]);
   ann.send({ t: "emote", e: "🔥" }); ann.send({ t: "emote", e: "😂" }); cat.send({ t: "emote", e: "🔥" }); eve.send({ t: "emote", e: "🔥" }); await sleep(800); ann.send({ t: "emote", e: "<img>" }); await sleep(200);
-  check("poker: emotes reach everyone, one at a time, from players only", JSON.stringify(eve.emotes) === JSON.stringify([{ t: "emote", seat: 4, e: "🔥" }]) && ann.emotes.length === 1, eve.emotes);
+  check("poker: emotes from players and watchers reach everyone, one at a time", JSON.stringify(eve.emotes) === JSON.stringify([{ t: "emote", seat: 4, name: "ann", e: "🔥" }, { t: "emote", seat: cat.state.me, name: "cat", e: "🔥" }]) && ann.emotes.length === 2, eve.emotes);
   ann.send({ t: "leave" }); await until(() => !eve.state.seats[4]);
   // leaving mid-hand folds and returns the rest
   await fund("ann", 100); await fund("bob", 100);
