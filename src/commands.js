@@ -76,6 +76,8 @@ export const COMMANDS = [
         options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
       { type: 1, name: "lottery", description: "Where the daily lottery is announced and drawn",
         options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
+      { type: 1, name: "income", description: "Where the daily chip income is posted",
+        options: [{ type: 7, name: "channel", description: "The channel", required: true, channel_types: [0, 5] }] },
       { type: 1, name: "prizes", description: "Fallback Protons per place when a tournament lists no TC prizes",
         options: [{ type: 3, name: "places", description: "Comma list; 15x7 means 15 for the next 7 places", required: true },
           { type: 4, name: "participation", description: "Protons for everyone else who played a game", required: false, min_value: 0 }] },

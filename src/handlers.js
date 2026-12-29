@@ -308,6 +308,7 @@ Drawing <t:${draws}:R>. Buy tickets with \`/lottery buy\` (${TICKET} each).` }] 
       await croupier(env, "lottery").fetch("https://do/lottery?now=1");
       return reply(`The daily lottery will be announced and drawn in <#${o.channel}>. The opening post is on its way; if it doesn't show up, give the bot permission to view and send messages there.`, true);
     }
+    if (sub.name === "income") { await setSetting(env, "income_channel", o.channel); return reply(`Daily chip income will be posted in <#${o.channel}>.`, true); }
     if (sub.name === "prizes") {
       const list = parsePrizes(o.places);
       await setSetting(env, "prizes", o.places.replace(/\s+/g, ""));
@@ -352,6 +353,7 @@ function settingsText(s) {
     "**Atomic Theory bot settings**",
     `Results channel: ${s.channel ? `<#${s.channel}>` : "*not set — use /config channel*"}`,
     `Lottery channel: ${s.lottery_channel ? `<#${s.lottery_channel}>` : "*not set: /config lottery*"}`,
+    `Chip income channel: ${s.income_channel ? `<#${s.income_channel}>` : "*not set: /config income*"}`,
     `Payout mode: **${s.mode}**`,
     `Default prize table (${SYM.protons}): ${summarizePrizes(parsePrizes(s.prizes))}${Number(s.participation) ? ` · played but unplaced: ${s.participation}` : ""}`,
     `Tracking: Lichess team ${s.src_lichess === "1" ? "✅" : "❌"} · atomicchesstheory.com ${s.src_site === "1" ? "✅" : "❌"} · min ${s.min_players} players`,

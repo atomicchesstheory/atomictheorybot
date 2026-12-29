@@ -13,7 +13,7 @@ async function hands(env, limit) {
 const handOf = (r) => { const { replay, ...info } = JSON.parse(r.info); return { id: r.id, game: "poker", table: r.tbl, at: r.at, ...info }; };
 const roundOf = (r) => {
   const s = JSON.parse(r.state), chain = r.game === "chain", n = chain ? s.atoms : s.open.length;
-  return { id: r.id, game: r.game, name: r.name, bet: r.bet, payout: r.payout, won: r.payout > 0, n, at: r.at,
+  return { id: r.id, game: r.game, name: named(r), bet: r.bet, payout: r.payout, won: r.payout > 0, n, at: r.at,
     mult: chain ? chainMult(s, n) : mineMult(s.mines.length, n), ...(chain ? { base: s.base ?? 8, grow: s.grow ?? 2 } : { bombs: s.mines.length }) };
 };
 async function rounds(env, games, limit) {
@@ -22,8 +22,8 @@ async function rounds(env, games, limit) {
   return results.map(roundOf);
 }
 
-// ---- the five biggest wins of each game, and replays ----------------------------------------
-// Each query reads five rows off an index (see schema.sql), however long the history gets.
+// ---- the ten biggest wins of each game, and replays ----------------------------------------
+// Each query reads ten rows off an index (see schema.sql), however long the history gets.
 // Poker goes by the most chips one player took from the pot, the others by profit.
 const NAMED = "COALESCE(b.display, x.acct) AS name FROM";
 const named = (r) => (/^d:\d+$/.test(r.name) ? "Discord player" : r.name); // someone who hasn't linked Lichess only has a Discord id
@@ -32,15 +32,34 @@ const RL = `SELECT x.*, s.result, s.closes_at AS at, ${NAMED} roulette_bets x JO
 const bjOf = (r) => ({ id: "bj:" + r.id, game: "blackjack", name: named(r), bet: r.stake, payout: r.payout, at: r.at, total: handValue(JSON.parse(r.player)).total, dealer: handValue(JSON.parse(r.dealer)).total, result: r.result });
 const rlOf = (r) => ({ id: "rl:" + r.id, game: "roulette", name: named(r), bet: r.amount, payout: r.payout, at: r.at, pick: r.pick, result: r.result });
 
-export async function topWins(env) {
-  const top = (g) => env.DB.prepare("SELECT x.id, x.game, x.bet, x.payout, x.state, x.done_at AS at, " + NAMED + " rounds x LEFT JOIN balances b ON b.acct = x.acct WHERE x.game = ? AND x.payout > x.bet ORDER BY x.payout - x.bet DESC LIMIT 5").bind(g);
+// Everyone in a poker hand besides its biggest winner, and what became of them. Hands from before
+// the betting was saved only know the other winners, and sometimes who else had a seat (`names`).
+const STREET = { 0: "before the flop", 3: "on the flop", 4: "on the turn", 5: "on the river" };
+const holding = (h) => (/^(Ace|King|Queen|Jack)/.test(h) ? h : h[0].toLowerCase() + h.slice(1));
+export function othersOf({ winners, names = [], replay: R }) {
+  if (!R) return [...winners.slice(1).map((w) => ({ name: w.name, what: `won ${w.won}${w.hand ? " with " + holding(w.hand) : ""}` })), ...names.filter((x) => !winners.some((w) => w.name === x)).map((name) => ({ name }))];
+  const put = {}, folded = {};
+  let street = 0;
+  for (const [i, did, n] of R.log) if (i < 0) street = did; else { put[i] = (put[i] || 0) + n; if (did === "fold") folded[i] = STREET[street]; }
+  if (R.back) put[R.back[0]] -= R.back[1];
+  return R.seats.filter(([, name]) => name !== winners[0].name).map(([i, name]) => {
+    const hand = R.shown[i] ? " with " + holding(R.shown[i].hand) : "";
+    return { name, put: put[i] || 0, what: R.won[i] ? `won ${R.won[i]}${hand}` : folded[i] ? "folded " + folded[i] : "lost" + hand };
+  });
+}
+
+const TOP = 10;
+// `before`: the standings as they were at that moment. Equal wins: whoever did it first keeps the spot.
+export async function topWins(env, before = 9e15) {
+  const top = (g) => env.DB.prepare(`SELECT x.id, x.game, x.bet, x.payout, x.state, x.done_at AS at, x.acct, ${NAMED} rounds x LEFT JOIN balances b ON b.acct = x.acct WHERE x.game = ? AND x.payout > x.bet AND x.done_at < ? ORDER BY x.payout - x.bet DESC, x.done_at LIMIT ${TOP}`).bind(g, before);
   const [poker, chain, mines, blackjack, roulette] = (await env.DB.batch([
-    env.DB.prepare("SELECT id, tbl, info, at FROM poker_hands ORDER BY json_extract(info, '$.winners[0].won') DESC LIMIT 5"),
+    env.DB.prepare(`SELECT id, tbl, info, at FROM poker_hands WHERE at < ? ORDER BY json_extract(info, '$.winners[0].won') DESC, at LIMIT ${TOP}`).bind(before),
     top("chain"), top("mines"),
-    env.DB.prepare(BJ + " x.payout > x.stake ORDER BY x.payout - x.stake DESC LIMIT 5"),
-    env.DB.prepare(RL + " x.payout > x.amount ORDER BY x.payout - x.amount DESC LIMIT 5"),
+    env.DB.prepare(`${BJ} x.payout > x.stake AND x.at < ? ORDER BY x.payout - x.stake DESC, x.at LIMIT ${TOP}`).bind(before),
+    env.DB.prepare(`${RL} x.payout > x.amount AND s.closes_at < ? ORDER BY x.payout - x.amount DESC, x.id LIMIT ${TOP}`).bind(before),
   ])).map((r) => r.results);
-  return { now: Date.now(), top: { poker: poker.map(handOf), chain: chain.map(roundOf), mines: mines.map(roundOf), blackjack: blackjack.map(bjOf), roulette: roulette.map(rlOf) } };
+  const own = (f) => (r) => ({ ...f(r), acct: r.acct });
+  return { now: Date.now(), top: { poker: poker.map((r) => ({ ...handOf(r), acct: JSON.parse(r.info).winners[0].name.toLowerCase(), others: othersOf(JSON.parse(r.info)) })), chain: chain.map(own(roundOf)), mines: mines.map(own(roundOf)), blackjack: blackjack.map(own(bjOf)), roulette: roulette.map(own(rlOf)) } };
 }
 
 // Everything needed to play one finished bet or hand back. Nothing that's still going on.

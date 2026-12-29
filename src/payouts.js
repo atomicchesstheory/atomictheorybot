@@ -11,6 +11,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, linksByLichess, utcDa
 import { loadTournament, lichessTeamFinished, siteFinished, siteFinishedGames, parseTC } from "./tournaments.js";
 import { laddersOf, titleFor } from "./titles.js";
 import { dailyElectronSummary } from "./chat.js";
+import { dailyChipIncome } from "./income.js";
 import { croupier } from "./croupier.js";
 
 const MEDAL = ["🥇", "🥈", "🥉"];
@@ -267,6 +268,9 @@ export async function scan(env, { forceGames = false } = {}) {
 
   // 5. once a day: Electrons summary post
   try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); await setSetting(env, "summary_error", String(e.message).slice(0, 500)); }
+
+  // … and chip income for the biggest wins
+  try { const r = await dailyChipIncome(env, s); if (r) log.push(r); } catch (e) { log.push("income: " + e.message); await setSetting(env, "income_error", String(e.message).slice(0, 500)); }
 
   // 4. Electrons for site games
   { // every run (every 10 minutes)

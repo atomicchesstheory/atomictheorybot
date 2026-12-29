@@ -11,7 +11,8 @@ import { getSettings } from "./db.js";
 import { exchangeFromSite } from "./chips.js";
 import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
 import { wager, liveRounds } from "./wagers.js";
-import { recentBets, react, topWins, replayOf } from "./bets.js";
+import { recentBets, react, replayOf } from "./bets.js";
+import { topForSite, dailyChipIncome } from "./income.js";
 import { TABLES } from "./pokertable.js";
 import { croupier } from "./croupier.js";
 
@@ -36,7 +37,7 @@ export default {
     }
     if (request.method === "GET" && (url.pathname === "/top" || url.pathname === "/replay")) {
       // public, read-only: biggest wins and replays on the Bet History page
-      const out = url.pathname === "/top" ? await topWins(env) : await replayOf(env, (url.searchParams.get("id") || "").slice(0, 60));
+      const out = url.pathname === "/top" ? await topForSite(env) : await replayOf(env, (url.searchParams.get("id") || "").slice(0, 60));
       return new Response(JSON.stringify(out || { error: "That bet is gone." }), { status: out ? 200 : 404, headers: {
         "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=30" } });
     }
@@ -64,6 +65,7 @@ export default {
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/chat") { // local tests only
       return json({ result: await creditChat(env, await getSettings(env), await request.json()) });
     }
+    if (env.DRY_RUN && url.pathname === "/__test/income") return json({ result: await dailyChipIncome(env, await getSettings(env)) }); // local tests only
     if (env.DRY_RUN && request.method === "POST" && url.pathname === "/__test/sql") { // local tests only
       await env.DB.prepare(await request.text()).run();
       return json({ ok: true });

@@ -21,6 +21,7 @@ export const DEFAULTS = {
   titles_on: "1",
   proton_cap: "1000",    // most Protons printed per calendar year (0 = no limit)
   lottery_channel: "",   // where the daily lottery is announced and drawn
+  income_channel: "1587533390955942030", // where the daily chip income is posted
   electron_channel: "",  // where the daily Electrons summary is posted
   summary_hour: "6",     // UTC hour of the daily summary (6 = midnight US Central)
   titles_protons: "10:Wood Proton,50:Bronze Proton,100:Silver Proton,250:Gold Proton,500:Platinum Proton,1000:Diamond Proton",

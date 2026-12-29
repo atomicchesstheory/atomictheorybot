@@ -178,9 +178,9 @@ try {
   check("bet history: everything together, newest first", all.bets.length === 54 && all.bets.every((b, i) => !i || b.at <= all.bets[i - 1].at) && new Set(all.bets.map((b) => b.game)).size === 2, [all.bets.length]);
   // ---- biggest wins and replays
   const GET = async (p) => { const r = await fetch(BASE + p); return { status: r.status, ...(await r.json()) }; };
-  const top = (await GET("/top")).top, best = (g) => all.bets.filter((b) => b.game === g).map((b) => b.payout - b.bet).filter((x) => x > 0).sort((a, b) => b - a).slice(0, 5).join();
-  check("top 5: the biggest profits of each game, biggest first", ["chain", "mines"].every((g) => top[g].length === 5 && top[g].map((b) => b.payout - b.bet).join() === best(g)) && Array.isArray(top.poker) && Array.isArray(top.blackjack), top);
-  check("top 5: roulette wins show the bet and the result", top.roulette.every((b, i, a) => b.payout > b.bet && b.result && b.pick && (!i || a[i - 1].payout - a[i - 1].bet >= b.payout - b.bet)), top.roulette);
+  const top = (await GET("/top")).top, best = (g) => all.bets.filter((b) => b.game === g).map((b) => b.payout - b.bet).filter((x) => x > 0).sort((a, b) => b - a).slice(0, 10).join();
+  check("top 10: the biggest profits of each game, biggest first", ["chain", "mines"].every((g) => top[g].length > 5 && top[g].length <= 10 && top[g].map((b) => b.payout - b.bet).join() === best(g)) && Array.isArray(top.poker) && Array.isArray(top.blackjack), top);
+  check("top 10: roulette wins show the bet and the result", top.roulette.every((b, i, a) => b.payout > b.bet && b.result && b.pick && (!i || a[i - 1].payout - a[i - 1].bet >= b.payout - b.bet)), top.roulette);
   const rm = await GET("/replay?id=" + top.mines[0].id), rc = await GET("/replay?id=" + top.chain[0].id);
   check("replay: Minefield has the squares in order and the bombs, Chain Reaction its odds", rm.open.length === rm.n && rm.mines.length === rm.bombs && !rm.open.some((c) => rm.mines.includes(c)) && rc.n > 0 && rc.base >= 2, [rm, rc]);
   { const x = await G({ game: "mines", action: "start", bet: 1, bombs: 3 }), hidden = await GET("/replay?id=" + x.round.id);
@@ -258,7 +258,9 @@ try {
   { const hp = await H("poker"); const last = ann.states.filter((s) => s.last).pop().last;
     check(`history: poker hands recorded (${hp.bets.length}) without unseen cards`, hp.bets.length >= 3 && hp.bets.every((b) => b.table === 1 && b.winners.length && b.winners.reduce((a, x) => a + x.won, 0) === b.pot && b.players >= 2 && b.winners.every((x) => !!x.cards === !!x.hand)), [hp.bets[0], last]); }
   { const tp = (await GET("/top")).top.poker, rp = await GET("/replay?id=" + encodeURIComponent(tp[0].id)), R = rp.replay;
-    check("top 5: poker by the most won in a hand, with a full replay", tp.every((b, i) => !b.replay && (!i || tp[i - 1].winners[0].won >= b.winners[0].won)) && R && R.log.length > 2 && R.seats.length >= 2 && Object.values(R.won).reduce((a, b) => a + b, 0) === rp.pot && ann.states.every((s) => !s.last || !s.last.replay), rp);
+    check("top 10: poker by the most won in a hand, with a full replay", tp.every((b, i) => !b.replay && (!i || tp[i - 1].winners[0].won >= b.winners[0].won)) && R && R.log.length > 2 && R.seats.length >= 2 && Object.values(R.won).reduce((a, b) => a + b, 0) === rp.pot && ann.states.every((s) => !s.last || !s.last.replay), rp);
+    check("top 10: poker lists everyone else, what they did and what it cost", tp.every((b) => b.others.length === b.players - 1 && b.others.every((x) => /^(folded (before|on) the |won \d|lost)/.test(x.what)))
+      && tp.every((b) => b.others.reduce((a, x) => a + x.put, 0) <= b.pot) && R.seats.every(([, name]) => name === rp.winners[0].name || tp[0].others.some((x) => x.name === name)), tp[0]);
     const known = new Set(Object.keys(R.shown)); check("replay: only cards the table saw", Object.values(R.shown).every((x) => x.cards.length === 2) && (JSON.stringify(R).match(/"cards"/g) || []).length === known.size, R); }
   check("poker: chips on the table + balances never change", (await inPlay()) === 600, await inPlay());
   ann.send({ t: "act", turn: ann.state.turn, a: "raise", to: 1e9 }); ann.ws.send("garbage{"); ann.ws.send(JSON.stringify([1])); ann.send({ t: "act" });
@@ -330,6 +332,37 @@ try {
     await s3({ t: "auth", pass: pass3 }); await s3({ t: "sit", seat: 0, buy: 59 }); await s3({ t: "sit", seat: 0, buy: 301 }); const errs = got.filter((m) => m.t === "err").length; await s3({ t: "sit", seat: 0, buy: 300 });
     check("poker: table 3 takes 60 to 300", errs === 2 && (await chipsOf("hi")) === 200 && got.filter((m) => m.t === "state").pop().stakes.bb === 6, got.filter((m) => m.t === "err"));
     await s3({ t: "leave" }); check("...and gives it back", (await chipsOf("hi")) === 500); w3.close();
+  }
+  // ---- daily chip income for the top 10 spots
+  {
+    const day0 = dayStart(), yday = day0 - 5 * 3600e3, INC = async () => (await GET("/__test/income")).result;
+    check("income: switching it on pays nothing until the next midnight", (await INC()) === "income: starts tonight" && (await INC()) === "" && /POST \/channels\/1587533390955942030\/typing/.test(log));
+    // yesterday: a clean set of wins with known holders, one tie, an alt and a linked Discord player
+    await sql("UPDATE rounds SET done_at = " + (day0 + 1000) + " WHERE status = 'done'");
+    await sql("UPDATE poker_hands SET at = " + (day0 + 1000)); await sql("UPDATE blackjack SET at = " + (day0 + 1000)); await sql("UPDATE roulette_spins SET closes_at = " + (day0 + 1000));
+    const st = JSON.stringify({ mines: [1, 2, 3], open: [4, 5], hit: null }).replace(/'/g, "''");
+    const win = (id, acct, profit, at) => sql(`INSERT INTO rounds (id, acct, game, bet, state, status, payout, at, done_at) VALUES ('${id}', '${acct}', 'mines', 10, '${st}', 'done', ${10 + profit}, ${at}, ${at})`);
+    await fund("inca", 100); await fund("incb", 5);
+    await sql("INSERT OR REPLACE INTO aliases (alt, main, main_display) VALUES ('incalt', 'inca', 'IncA')");
+    await sql("INSERT INTO links (discord_id, lichess, display, linked_at) VALUES ('77001', 'incb', 'IncB', 1)").catch(() => {});
+    await win("inc1", "inca", 90000, yday); await win("inc2", "incalt", 80000, yday); await win("inc3", "d:77001", 70000, yday + 5); await win("inc4", "incb", 70000, yday); await win("inc5", "d:77002", 60000, yday);
+    const live = await GET("/top"), t10 = live.top.mines.slice(0, 5).map((b) => b.id).join();
+    check("income: ties go to whoever did it first", t10 === "inc1,inc2,inc4,inc3,inc5", t10);
+    const liveOf = Object.fromEntries(live.income.map((p) => [p.name, p]));
+    check("income: live standings add up to every spot held", live.income.reduce((a, p) => a + p.chips, 0) === Object.values(live.top).reduce((a, l) => a + l.reduce((x, _, i) => x + 10 - i, 0), 0)
+      && live.income.every((p, i, a) => p.chips === p.spots.reduce((x, y) => x + 11 - y.rank, 0) && (!i || a[i - 1].chips >= p.chips)) && live.next > Date.now(), live.income);
+    check("income: alts and linked Discord players count for the main account", liveOf.inca && liveOf.inca.spots.map((x) => x.rank).join() === "1,2" && liveOf.incb && liveOf.incb.spots.map((x) => x.rank).join() === "3,4", live.income);
+    check("income: Discord ids and accounts never reach the website", !/"acct"|d:7700|77002/.test(JSON.stringify(live)) && liveOf["Discord player"], live.income);
+    await sql("UPDATE settings SET value = '" + (day0 - 864e5) + "' WHERE key = 'income_last'");
+    const before = [await chipsOf("inca"), await chipsOf("incb")], said = log.length;
+    const runs = await Promise.all([INC(), INC(), INC()]);
+    const after = [await chipsOf("inca"), await chipsOf("incb")];
+    check("income: pays 10 for #1 down, once, even when run three times at once", after[0] - before[0] === 19 && after[1] - before[1] === 15 && runs.filter((x) => /: paid/.test(x)).length === 1, [before, after, runs]);
+    await sql("UPDATE settings SET value = '" + (day0 - 864e5) + "' WHERE key = 'income_last'"); await INC(); // e.g. the post failed and is tried again
+    check("income: trying the post again never pays twice", (await chipsOf("inca")) === after[0] && (await INC()) === "");
+    await sleep(500);
+    const out = log.slice(said);
+    check("income: wins from after midnight wait for the next day; the post lists everyone paid", /Chip income · /.test(out) && /inca\*\* \+19 [^\n]*Minefield #1–2\)/.test(out) && /incb\*\*[^\n]*\+15 /.test(out) && /<@77002> \+6 /.test(out) && /\(3 players\)/.test(runs.join()) && out.includes("https://atomicchesstheory.com/bet-history"), [runs, (out.match(/\[dry\] POST[^\n]*/) || [])[0]]);
   }
   check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));
   for (const p of [...P, eve]) p.ws.close();
