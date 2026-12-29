@@ -28,9 +28,10 @@ export async function recentBets(env, who, body) {
   else if (game === "all") bets = (await Promise.all([hands(env, 100), rounds(env, ["chain", "mines"], 100)])).flat().sort((a, b) => b.at - a.at).slice(0, 100);
   else return { status: 400, error: "Unknown game." };
   if (bets.length) {
-    const { results } = await env.DB.prepare(`SELECT bet_id, emoji, COUNT(*) AS n, MAX(acct = ?) AS mine FROM bet_reactions WHERE bet_id IN (SELECT value FROM json_each(?)) GROUP BY bet_id, emoji`)
+    const { results } = await env.DB.prepare(`SELECT x.bet_id, x.emoji, COUNT(*) AS n, MAX(x.acct = ?1) AS mine, json_group_array(COALESCE(b.display, x.acct)) FILTER (WHERE x.acct <> ?1) AS who
+      FROM bet_reactions x LEFT JOIN balances b ON b.acct = x.acct WHERE x.bet_id IN (SELECT value FROM json_each(?2)) GROUP BY x.bet_id, x.emoji`)
       .bind(who ? who.acct : "", JSON.stringify(bets.map((b) => b.id))).all();
-    for (const b of bets) b.reactions = EMOJI.flatMap((e) => results.filter((r) => r.bet_id === b.id && r.emoji === e).map((r) => ({ emoji: e, n: r.n, mine: !!r.mine })));
+    for (const b of bets) b.reactions = EMOJI.flatMap((e) => results.filter((r) => r.bet_id === b.id && r.emoji === e).map((r) => ({ emoji: e, n: r.n, mine: !!r.mine, who: JSON.parse(r.who || "[]").slice(0, 20) })));
   }
   return { bets, emoji: EMOJI, now: Date.now() };
 }

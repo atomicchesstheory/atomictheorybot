@@ -230,8 +230,8 @@ const COMMANDS = {
     }
     const n = await lotteryInfo(env, undefined, a.acct);
     return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `Pot: ${fmt(n.pot, "chips")} from **${n.players}** player${n.players === 1 ? "" : "s"} (the winner gets ${fmt(n.prize, "chips")} after the 2% rake)
-Your tickets: **${n.mine}**${n.mine ? `, a **${Math.round((1000 * n.mine) / n.tickets) / 10}%** chance` : ""}
-Drawing <t:${draws}:R>. Buy more with \`/lottery buy\` (${TICKET} each).` }] }, true);
+<@${me.id}> has **${n.mine}** ticket${n.mine === 1 ? "" : "s"}${n.mine ? `, a **${Math.round((1000 * n.mine) / n.tickets) / 10}%** chance` : ""}
+Drawing <t:${draws}:R>. Buy tickets with \`/lottery buy\` (${TICKET} each).` }] });
   },
 
   async pay(i, env) {

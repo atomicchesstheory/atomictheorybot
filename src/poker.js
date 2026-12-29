@@ -127,16 +127,20 @@ export function act(t, seat, action, to) {
     s.did = s.allIn ? "all in" : opening ? `bet ${to}` : `raise to ${to}`;
   } else return "Unknown action.";
   s.acted = true;
+  said(t, seat, s.did);
   advance(t, seat);
   return null;
 }
+
+// The last thing somebody did, so pages can play the right sound for it.
+const said = (t, seat, did) => { t.acted = { n: ((t.acted && t.acted.n) || 0) + 1, seat, did }; };
 
 // Fold a player at any moment (they left the table). Works out of turn too.
 export function foldOut(t, seat) {
   const h = t.hand, s = t.seats[seat];
   if (!h || !live(s) || s.allIn) return; // all in: nothing left to decide, the hand plays out
   if (h.toAct === seat) { act(t, seat, "fold"); return; }
-  s.folded = true; s.did = "fold";
+  s.folded = true; s.did = "fold"; said(t, seat, "fold");
   if (t.seats.filter(live).length === 1) finish(t);
   else {
     const waiting = t.seats[h.toAct]; // their decision may have become pointless (everyone else is all in)
@@ -219,6 +223,6 @@ export function viewOf(t, acct) {
     hand: h && { board: h.board, street: STREETS[h.street], toAct: h.toAct, currentBet: h.currentBet, pot: potOf(t), pots: potsOf(t).map((p) => ({ amount: p.amount, between: p.seats.map((i) => t.seats[i].name) })) },
     myHand: h && me >= 0 && live(t.seats[me]) ? handText(t.seats[me].cards, h.board) : null,
     options: h && me >= 0 && h.toAct === me ? options(t) : null,
-    last: t.last, canShow: me >= 0 && canShow(t, me),
+    acted: t.acted || null, last: t.last, canShow: me >= 0 && canShow(t, me),
   };
 }

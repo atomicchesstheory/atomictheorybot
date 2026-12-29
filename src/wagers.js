@@ -93,6 +93,7 @@ async function play(env, acct, game, body) {
   if (!r) return { status: 404, error: "That round is gone." };
   if (r.status !== "active" || r.step !== body.step) return { round: r }; // double-click or another tab: show where it really is
   const s = structuredClone(r.state);
+  s.t = Date.now(); // last move, so the "live now" list knows who is still playing
   let over = false, payout = 0;
   if (body.action === "cash") {
     const k = game === "chain" ? s.atoms : s.open.length;
@@ -121,6 +122,23 @@ async function play(env, acct, game, body) {
   ]);
   void res;
   return { round: await byId(env, r.id) };
+}
+
+// Who is playing right now: everyone's latest round of each game if they made a move in the
+// last 90 seconds. Same view as the player's own, so never where the bombs are mid-round.
+const LIVE_MS = 90000;
+export async function liveRounds(env) {
+  const now = Date.now(), pick = "SELECT r.*, COALESCE(b.display, r.acct) AS name FROM rounds r LEFT JOIN balances b ON b.acct = r.acct WHERE";
+  const [on, done] = await env.DB.batch([
+    env.DB.prepare(pick + " r.status = 'active' ORDER BY r.at DESC LIMIT 200"),
+    env.DB.prepare(pick + " r.game IN ('chain', 'mines') AND r.done_at > ? ORDER BY r.done_at DESC LIMIT 100").bind(now - LIVE_MS),
+  ]);
+  const seen = new Map();
+  for (const r of [...on.results, ...done.results].map(parse)) {
+    const last = Math.max(r.at, r.state.t || 0, r.done_at || 0), key = r.acct + ":" + r.game;
+    if (now - last < LIVE_MS && !(seen.has(key) && seen.get(key).last >= last)) seen.set(key, { last, name: r.name, game: r.game, round: publicRound(r) });
+  }
+  return [...seen.values()].sort((a, b) => b.last - a.last).slice(0, 30).map(({ last, ...x }) => ({ ...x, ago: now - last }));
 }
 
 // POST /wager { game: chain|mines, action: start|add|open|cash, ... } or { action: "state" }

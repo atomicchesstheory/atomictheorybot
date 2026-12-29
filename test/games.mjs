@@ -79,6 +79,7 @@ try {
   check("lottery: can't buy more than you can afford", text(r).includes("You only have") && (await chipsD("9001")) === 300, text(r));
   await cmd("lottery", sub("buy", o("tickets", 10, 4)), "9002");
   r = await cmd("lottery", sub("info"), "9002");
+  check("lottery: info is posted for everyone", !r.data.flags, text(r));
   check("lottery: pot, prize after rake and odds", text(r).includes("**250**") && text(r).includes("**245**") && text(r).includes("**20%**"), text(r));
   await fetch(BASE + "/__test/lottery"); await sleep(800);
   check("lottery: nothing is drawn before midnight", (await chipsD("9001")) + (await chipsD("9002")) === 750);
@@ -150,14 +151,14 @@ try {
   check("reactions need a sign-in and a real bet", (await post("/react", { id: bid, emoji: "🔥" })).status === 401 && (await post("/react", { id: "nope", emoji: "🔥" }, fan)).status === 404 && (await post("/react", { id: bid, emoji: "<b>" }, fan)).status === 400);
   await post("/react", { id: bid, emoji: "🔥" }, fan); await post("/react", { id: bid, emoji: "🔥" }, pass); await post("/react", { id: bid, emoji: "😂" }, fan); await post("/react", { id: bid, emoji: "😂" }, fan);
   hc = await H("chain", fan);
-  check("reactions count once per person and toggle off", JSON.stringify(hc.bets.find((b) => b.id === bid).reactions) === JSON.stringify([{ emoji: "🔥", n: 2, mine: true }]) && !hc.bets[0].reactions.length, hc.bets.find((b) => b.id === bid));
+  check("reactions count once per person and toggle off", JSON.stringify(hc.bets.find((b) => b.id === bid).reactions) === JSON.stringify([{ emoji: "🔥", n: 2, mine: true, who: ["webby"] }]) && !hc.bets[0].reactions.length, hc.bets.find((b) => b.id === bid));
 
   // ---- live poker
   const join = async (name) => {
     const p = { name, state: null, errs: [], chips: null, states: [] };
     if (name) p.pass = (await post("/session", { name }, "test:" + name)).session;
     p.ws = new WebSocket(`ws://127.0.0.1:${PORT}/poker/1`, { headers: { Origin: ORIGIN } });
-    p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "emote") (p.emotes = p.emotes || []).push(m); else if (m.t === "state") { p.state = m; p.states.push(m); } else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "balance") p.chips = m.chips; };
+    p.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "chat") p.chat = m.all || [...(p.chat || []), m.add]; else if (m.t === "emote") (p.emotes = p.emotes || []).push(m); else if (m.t === "state") { p.state = m; p.states.push(m); } else if (m.t === "err") p.errs.push(m.msg); else if (m.t === "balance") p.chips = m.chips; };
     await new Promise((ok, no) => { p.ws.onopen = ok; p.ws.onerror = no; });
     p.send = (m) => p.ws.send(JSON.stringify(m));
     if (name) p.send({ t: "auth", pass: p.pass });
@@ -201,6 +202,15 @@ try {
   check("poker: leaving empties the table", await until(() => !eve.state.seats.some(Boolean)), eve.state.seats);
   await sleep(400);
   check("poker: every chip came back to the balances", (await chipsOf("ann")) + (await chipsOf("bob")) + (await chipsOf("cat")) === 600, [await chipsOf("ann"), await chipsOf("bob"), await chipsOf("cat")]);
+  // chat: anyone signed in, tidied up, not too fast, and kept for whoever joins later
+  eve.send({ t: "chat", text: "hi" }); cat.send({ t: "chat", text: "  good\n\nluck \u202e all " }); cat.send({ t: "chat", text: " \n " }); cat.send({ t: "chat", text: { a: 1 } }); await sleep(300);
+  for (let k = 0; k < 7; k++) cat.send({ t: "chat", text: "x".repeat(300) }); await sleep(400);
+  check("poker chat: signed-in only, cleaned, capped and rate limited", eve.chat.length === 5 && eve.chat[0].text === "good luck all" && eve.chat[0].name === "cat" && eve.chat[4].text.length === 200, eve.chat.map((x) => x.text.slice(0, 20)));
+  check("poker: pages learn what the last player did", !!eve.state.acted && eve.state.acted.n > 0 && !!eve.state.acted.did, eve.state.acted);
+  // live list: who is playing the house games, without giving away the bombs
+  await fund("dan", 50); let lv = await post("/wager", { game: "mines", action: "start", bet: 5, bombs: 1 }, (await post("/session", {}, "test:dan")).session);
+  const liveNow = await fetch(BASE + "/live", { headers: { Origin: ORIGIN } }).then((x) => x.json()), dan = liveNow.rounds.find((x) => x.name === "dan" && x.game === "mines");
+  check("live: shows tables and rounds, never the bombs", liveNow.tables.length === 3 && !!dan && dan.round.active && dan.round.mines === null && !JSON.stringify(dan).includes('"state"'), [liveNow, lv]);
   // emotes: seated players only, known emoji only, not too fast, everyone sees them
   await fund("ann", 100); ann.send({ t: "sit", seat: 4, buy: 20 }); await until(() => ann.state.seats[4]);
   ann.send({ t: "emote", e: "🔥" }); ann.send({ t: "emote", e: "😂" }); cat.send({ t: "emote", e: "🔥" }); eve.send({ t: "emote", e: "🔥" }); await sleep(800); ann.send({ t: "emote", e: "<img>" }); await sleep(200);
