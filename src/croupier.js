@@ -193,7 +193,9 @@ export class Croupier {
     const url = new URL(request.url);
     if (url.pathname === "/spin") { await this.ctx.storage.put("spin", url.searchParams.get("id")); await this.ctx.storage.setAlarm(Number(url.searchParams.get("at"))); }
     else if (url.pathname === "/lottery") { // called every 10 minutes by the bot, and when the channel changes
-      if (url.searchParams.get("now") || !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 100);
+      const ch = url.searchParams.get("ch"), moved = ch && ch !== (await this.ctx.storage.get("channel"));
+      if (moved) await this.ctx.storage.put("channel", ch); // new channel: post the opening there right away
+      if (moved || url.searchParams.get("now") || !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 100);
     }
     return new Response("ok");
   }

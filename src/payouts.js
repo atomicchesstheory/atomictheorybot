@@ -263,7 +263,7 @@ export async function scan(env, { forceGames = false } = {}) {
   }
 
   // 6. make sure the lottery's clock is running
-  try { await croupier(env, "lottery").fetch("https://do/lottery"); } catch (e) { log.push("lottery: " + e.message); }
+  try { await croupier(env, "lottery").fetch("https://do/lottery?ch=" + (s.lottery_channel || "")); } catch (e) { log.push("lottery: " + e.message); }
 
   // 5. once a day: Electrons summary post
   try { const r = await dailyElectronSummary(env, s); if (r) log.push(r); } catch (e) { log.push("summary: " + e.message); await setSetting(env, "summary_error", String(e.message).slice(0, 500)); }
