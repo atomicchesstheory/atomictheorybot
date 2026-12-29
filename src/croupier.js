@@ -141,6 +141,10 @@ export async function buyTickets(env, { acct, name, discordId }, count) {
   return res[1].meta.changes === 1;
 }
 
+// Everyone in, with their tickets and chance: the same list in /lottery info and the channel.
+export const playerText = (who, tickets) => "**Players**\n" + (who.slice(0, 40).map((p) => `${String(p.name).replace(/[\\*_~`|<>]/g, "\\$&")}: **${n(p.tickets)}** ticket${p.tickets === 1 ? "" : "s"}, **${Math.round((1000 * p.tickets) / tickets) / 10}%** chance`).join("\n")
+  + (who.length > 40 ? `\nand ${who.length - 40} more` : "") || "No tickets sold yet today.");
+
 // Past draws and who has won the most.
 export async function lotteryStats(env) {
   const [all, past, top] = await env.DB.batch([
@@ -220,8 +224,8 @@ async function lotteryTick(env, storage, now = Date.now()) {
     }))) { await storage.put("opened", today + ch); await storage.put("rules", RULES); await storage.put("updates", today + ":" + due); }
     const [day, sent] = String((await storage.get("updates")) || "").split(":");
     if (due > (day === today ? Number(sent) : 0) && (await say("lottery update", async () => { // only the latest one, if some were missed
-      const i = await lotteryInfo(env, today), mins = { 4: 30, 5: 5 }[due];
-      await api(env, "POST", `/channels/${ch}/messages`, embed(mins ? `⏰ Lottery closes in ${mins} minutes` : "🎟️ Lottery pot update", `${potText(i)}${i.tickets ? "" : "\n\nNobody has a ticket yet!"}\n\n${mins ? "Last chance" : "Buy tickets"}: \`/lottery buy\`\nDrawing ${stamp(next, "R")}.`, mins ? 0xf0b232 : 0x5865f2));
+      const i = await lotteryInfo(env, today), who = await lotteryPlayers(env, today), mins = { 4: 30, 5: 5 }[due];
+      await api(env, "POST", `/channels/${ch}/messages`, embed(mins ? `⏰ Lottery closes in ${mins} minutes` : "🎟️ Lottery pot update", `${potText(i)}\n\n${playerText(who, i.tickets)}\n\n${mins ? "Last chance" : "Buy tickets"}: \`/lottery buy\`\nDrawing ${stamp(next, "R")}.`, mins ? 0xf0b232 : 0x5865f2));
     }))) await storage.put("updates", today + ":" + due);
   }
   const wake = updateTimes(now).find((t) => t > now) || next + 2000, t = now;

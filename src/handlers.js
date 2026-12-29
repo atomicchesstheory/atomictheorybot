@@ -5,7 +5,7 @@ import { getSettings, setSetting, parsePrizes, creditMany, getBalance, fmt, SYM,
 import { parseLink, loadTournament, lichessUser } from "./tournaments.js";
 import { parseLadder, laddersOf, titleFor } from "./titles.js";
 import { exchange, WORTH, RATE, RPS, playRps, activeHand, getHand, dealHand, actHand, handValue } from "./chips.js";
-import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, lotteryPlayers, lotteryStats, potText, TICKET } from "./croupier.js";
+import { croupier, rouletteBet, spinMessage, updateSpin, betName, WHEEL, buyTickets, lotteryInfo, lotteryPlayers, lotteryStats, potText, playerText, TICKET } from "./croupier.js";
 import { createPayout, executePayout, rejectPayout, payoutMessage, getPayout, esc, backfillSummary } from "./payouts.js";
 
 const isAdmin = (i) => {
@@ -239,13 +239,10 @@ const COMMANDS = {
         ] : [] }] });
     }
     const [n, who] = await Promise.all([lotteryInfo(env), lotteryPlayers(env)]);
-    const lines = who.slice(0, 50).map((p) => `${String(p.name).replace(/[\\*_~`|<>]/g, "\\$&")}: **${p.tickets}** ticket${p.tickets === 1 ? "" : "s"}, **${Math.round((1000 * p.tickets) / n.tickets) / 10}%** chance`);
-    if (who.length > 50) lines.push(`and ${who.length - 50} more`);
-    if (!who.length) lines.push("No tickets sold yet today.");
     return reply({ embeds: [{ title: "🎟️ Daily lottery", color: 0x5865f2, description: `${potText(n)}
 
-**Players**
-${lines.join("\n")}
+${playerText(who, n.tickets)}
+
 Drawing <t:${draws}:R>. Buy tickets with \`/lottery buy\` (${TICKET} each).` }] });
   },
 

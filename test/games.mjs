@@ -103,6 +103,9 @@ try {
   const posts = (re) => (log.match(re) || []).length, ds = dayStart(), dz = nextDayStart();
   for (const x of [ds + 5.9 * 3600e3, ds + 6 * 3600e3 + 1000, ds + 6.1 * 3600e3, ds + 18.2 * 3600e3, dz - 1790e3, dz - 1700e3, dz - 299e3, dz - 100e3]) { await fetch(BASE + "/__test/lottery?t=" + Math.round(x)); await sleep(350); }
   check("lottery: pot updates go out once each, and only the latest if some were missed", posts(/Lottery pot update/g) === 2 && posts(/closes in 30 minutes/g) === 1 && posts(/closes in 5 minutes/g) === 1 && posts(/New lottery rules/g) === 0, [posts(/Lottery pot update/g), posts(/closes in 30/g), posts(/closes in 5 min/g), posts(/New lottery rules/g)]);
+  const upd = log.match(/.*(Lottery pot update|closes in \d+ minutes).*/g) || [];
+  console.log(upd[0]);
+  check("lottery: every update lists the players, tickets and chances", upd.length === 4 && upd.every((x) => /\*\*Players\*\*.*\*\*40\*\* tickets, \*\*80%\*\* chance.*\*\*10\*\* tickets, \*\*20%\*\* chance/.test(x)), upd.length);
   await sql("UPDATE lottery_tickets SET day = '2020-01-01'"); await sql("UPDATE ledger SET at = " + Date.parse("2020-01-01T18:00:00Z") + " WHERE ref = 't' OR reason = 'roulette'"); // as if midnight passed
   await fetch(BASE + "/__test/lottery"); await sleep(1500); await fetch(BASE + "/__test/lottery"); await sleep(800);
   const [a1, a2] = [await chipsD("9001"), await chipsD("9002")];
