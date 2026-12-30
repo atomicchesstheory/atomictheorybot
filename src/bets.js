@@ -95,6 +95,30 @@ export async function recentBets(env, who, body) {
   return { bets, emoji: EMOJI, now: Date.now() };
 }
 
+// POST /betstats: your own all-time results, worked out from the chip ledger (which follows you
+// when accounts are linked or merged). One bet = one hand, round or spin; a day's lottery counts
+// once, after its draw. Bets that came out even aren't in the ledger, so they aren't counted.
+// Poker only has buy-ins and cash-outs there, so it has a total and a biggest pot but no wins and losses.
+const LEDGER_GAME = { rps: "rps", bj: "blackjack", roulette: "roulette", lottery: "lottery", chain: "chain", mines: "mines" };
+export async function betStats(env, who, atTables) {
+  if (!who) return { status: 401, error: "Sign in to see your betting stats." };
+  const [games, poker, pot] = await env.DB.batch([
+    env.DB.prepare(`WITH bets AS (
+        SELECT CASE WHEN ref = 'rps' THEN ref ELSE substr(ref, 1, instr(ref, ':') - 1) END AS game, SUM(amount) AS net FROM ledger
+        WHERE acct = ? AND currency = 'chips' AND (ref = 'rps' OR ref LIKE 'bj:%' OR ref LIKE 'roulette:%' OR ref LIKE 'chain:%' OR ref LIKE 'mines:%'
+          OR (ref LIKE 'lottery:%' AND substr(ref, 9) IN (SELECT day FROM lottery_draws)))
+        GROUP BY CASE WHEN ref = 'rps' THEN 'rps' || id ELSE ref END)
+      SELECT game, SUM(net) AS net, SUM(net > 0) AS won, SUM(net < 0) AS lost, MAX(net) AS best FROM bets GROUP BY game`).bind(who.acct),
+    env.DB.prepare("SELECT SUM(amount) AS net, SUM(amount < 0) AS ins, SUM(amount > 0) AS outs FROM ledger WHERE acct = ? AND currency = 'chips' AND ref LIKE 'poker:%'").bind(who.acct),
+    env.DB.prepare("SELECT MAX(json_extract(info, '$.winners[0].won')) AS best FROM poker_hands WHERE lower(json_extract(info, '$.winners[0].name')) = ?").bind(who.acct),
+  ]);
+  const out = games.results.map((g) => ({ ...g, game: LEDGER_GAME[g.game], best: Math.max(0, g.best) }));
+  const p = poker.results[0];
+  if (p.ins) out.push({ game: "poker", net: p.net + (p.ins > p.outs ? await atTables(who.acct) : 0), won: null, lost: null, best: pot.results[0].best || 0 }); // chips still on a table aren't lost
+  const sum = (k) => out.reduce((a, g) => a + (g[k] || 0), 0);
+  return { net: sum("net"), won: sum("won"), lost: sum("lost"), games: out.sort((a, b) => b.net - a.net) };
+}
+
 // Add your reaction, or take it back if it's already there.
 export async function react(env, who, body) {
   if (!who) return { status: 401, error: "Sign in to react." };

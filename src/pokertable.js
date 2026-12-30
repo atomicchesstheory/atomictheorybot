@@ -47,6 +47,9 @@ export class PokerTable {
     if (n) { this.m.n = n; this.t.level = n; }
     if (new URL(request.url).pathname.startsWith("/info")) {
       const seats = this.t.seats.filter(Boolean);
+      const acct = new URL(request.url).searchParams.get("acct"); // one player's chips on this table, bets in the current hand included
+      if (acct) return Response.json({ chips: seats.filter((s) => s.acct === acct).reduce((a, s) => a + s.stack + (this.t.hand ? s.total : 0), 0)
+        + Object.values(this.m.owed).filter((x) => x.acct === acct).reduce((a, x) => a + x.amount, 0) });
       return Response.json({ players: seats.map((s) => ({ name: s.name, stack: s.stack })), seats: SEATS, playing: !!this.t.hand, stakes: stakes(this.t.level) });
     }
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a websocket", { status: 426 });

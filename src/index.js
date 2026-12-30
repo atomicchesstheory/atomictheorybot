@@ -11,7 +11,7 @@ import { getSettings } from "./db.js";
 import { exchangeFromSite } from "./chips.js";
 import { siteEndpoint, openSession, sessionOf, originOk } from "./session.js";
 import { wager, liveRounds } from "./wagers.js";
-import { recentBets, react, replayOf } from "./bets.js";
+import { recentBets, react, replayOf, betStats } from "./bets.js";
 import { graphsData, dailyGraphs } from "./graphs.js";
 import { topForSite, dailyChipIncome } from "./income.js";
 import { TABLES } from "./pokertable.js";
@@ -53,6 +53,8 @@ export default {
     if (url.pathname === "/session") return siteEndpoint(request, env, (body) => openSession(request, env, body));
     if (url.pathname === "/wager") return siteEndpoint(request, env, async (body) => wager(env, await sessionOf(request, env), body));
     if (url.pathname === "/bets") return siteEndpoint(request, env, async (body) => recentBets(env, await sessionOf(request, env), body));
+    if (url.pathname === "/betstats") return siteEndpoint(request, env, async () => betStats(env, await sessionOf(request, env), async (acct) => // your own only
+      (await Promise.all(TABLES.map(async (n) => (await (await table(env, n).fetch(`https://do/info/${n}?acct=${encodeURIComponent(acct)}`)).json()).chips))).reduce((a, c) => a + c, 0)));
     if (url.pathname === "/react") return siteEndpoint(request, env, async (body) => react(env, await sessionOf(request, env), body));
     const tables = () => Promise.all(TABLES.map(async (n) => ({ n, ...(await (await table(env, n).fetch("https://do/info/" + n)).json()) })));
     if (url.pathname === "/poker") return siteEndpoint(request, env, async () => ({ tables: await tables() }), "GET");

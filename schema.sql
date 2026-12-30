@@ -154,6 +154,8 @@ CREATE TABLE IF NOT EXISTS bet_reactions (bet_id TEXT NOT NULL, acct TEXT NOT NU
 -- biggest wins on the Bet History page: only winning bets are indexed, so losing ones cost nothing extra
 CREATE INDEX IF NOT EXISTS rounds_top ON rounds (game, payout - bet) WHERE payout > bet;
 CREATE INDEX IF NOT EXISTS poker_hands_top ON poker_hands (json_extract(info, '$.winners[0].won'));
+-- a player's own biggest pot (betting stats on their profile)
+CREATE INDEX IF NOT EXISTS poker_hands_winner ON poker_hands (lower(json_extract(info, '$.winners[0].name')), json_extract(info, '$.winners[0].won'));
 CREATE INDEX IF NOT EXISTS blackjack_top ON blackjack (payout - stake) WHERE payout > stake;
 CREATE INDEX IF NOT EXISTS roulette_bets_top ON roulette_bets (payout - amount) WHERE payout > amount;
 

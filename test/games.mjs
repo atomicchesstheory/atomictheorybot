@@ -382,6 +382,25 @@ try {
     check("graphs: the ten biggest holders, biggest first, no Discord ids", g.electrons.players.length === 10 && g.electrons.players[0].name === "g1" && JSON.stringify(g.electrons.players[0].points) === JSON.stringify([[D - 3, 10], [D, 510]]) && g.electrons.players[1].name === "g12" && !/d:5/.test(JSON.stringify(g)), g.electrons.players);
     check("graphs: chips on a poker table stay in the total; prizes count from the day the tournament ended", JSON.stringify(g.chips.total) === JSON.stringify([[D - 1, 100]]) && g.chips.players[0].points.at(-1)[1] === 60 && g.protons.total[0][0] === D - 10, [g.chips, g.protons]);
   }
+  { // betting stats on your own profile: known bets in, exact totals out
+    await sql("DELETE FROM ledger"); await sql("DELETE FROM lottery_draws");
+    const L = (n, ref, acct = "stat") => sql(`INSERT INTO ledger (acct, currency, amount, reason, ref, at) VALUES ('${acct}', 'chips', ${n}, 'r', '${ref}', 1)`);
+    for (const [n, ref] of [[5, "rps"], [-5, "rps"], [-5, "rps"], [30, "bj:1"], [-10, "bj:2"], [-4, "mines:1"], [90, "chain:1"], [-7, "roulette:1"], [500, "income:x"], [300, "website"]]) await L(n, ref);
+    await L(-10, "lottery:2020-01-01"); await L(-5, "lottery:2020-01-01"); await L(97, "lottery:2020-01-01"); await L(-20, "lottery:2020-01-02"); await L(-50, "lottery:2099-01-01"); await L(1000, "bj:3", "someone");
+    for (const d of ["2020-01-01", "2020-01-02"]) await sql(`INSERT INTO lottery_draws (day, acct, won_with, tickets, players, pot, prize, at) VALUES ('${d}', 'x', 1, 1, 1, 1, 1, 1)`);
+    await L(-100, "poker:a"); await L(140, "poker:b");
+    const ps = (await post("/session", { name: "Stat" }, "test:stat")).session, S1 = await post("/betstats", {}, ps), of = (s, g) => s.games.find((x) => x.game === g) || {};
+    check("betting stats need a sign-in", (await post("/betstats", {})).status === 401);
+    check("betting stats: record and total, without income, exchanges or an undrawn lottery", S1.won === 4 && S1.lost === 6 && S1.net === -5 + 20 - 4 + 90 - 7 + 82 - 20 + 40, S1);
+    check("betting stats: each game on its own", of(S1, "lottery").net === 62 && of(S1, "lottery").best === 82 && of(S1, "rps").lost === 2 && of(S1, "poker").net === 40 && of(S1, "poker").won === null && of(S1, "mines").best === 0, S1.games);
+    await fund("stat", 500);
+    const w = new WebSocket(`ws://127.0.0.1:${PORT}/poker/2`, { headers: { Origin: ORIGIN } });
+    await new Promise((r) => (w.onopen = r)); w.send(JSON.stringify({ t: "auth", pass: ps })); await sleep(300);
+    const st = await new Promise((r) => { w.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === "balance") r(m); }; w.send(JSON.stringify({ t: "sit", seat: 4, buy: 100 })); setTimeout(() => r(null), 4000); });
+    const S2 = await post("/betstats", {}, ps);
+    check("betting stats: chips on a poker table don't count as lost", !!st && st.chips === 400 && of(S2, "poker").net === 40, [st, S2.games]);
+    w.close();
+  }
   check("no server errors", !/✘ \[ERROR\]|Uncaught/.test(log), (log.match(/.*(ERROR|Uncaught).*/g) || []).slice(0, 5));
   for (const p of [...P, eve]) p.ws.close();
 } catch (e) { fails++; console.log("✘ crashed", e); } finally {
